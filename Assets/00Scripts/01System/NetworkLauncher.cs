@@ -22,6 +22,11 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
     [SerializeField] private Button createRoomButton;
     [SerializeField] private Button joinRoomButton;
 
+    [Header("Room Question Bank")]
+    [SerializeField] private GameObject questionWorkbookPanel;
+    [SerializeField] private TMP_InputField questionWorkbookPathInput;
+    [SerializeField] private TMP_Text questionWorkbookStatusText;
+
     [Header("Room UI")]
     [SerializeField] private TMP_Text roomNameText;
     [SerializeField] private TMP_Text playerListText;
@@ -36,12 +41,15 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         // When the Master Client loads a scene through PhotonNetwork.LoadLevel,
         // every other player in the room will load the same scene.
         PhotonNetwork.AutomaticallySyncScene = true;
+        QuestionBankService.EnsureInstance();
     }
 
     private void Start()
     {
         ShowOnlyPanel(connectionPanel);
         SetLobbyButtonsInteractable(false);
+        SetQuestionWorkbookPanelVisible(false);
+        RefreshQuestionWorkbookStatus();
 
         PhotonNetwork.GameVersion = GameVersion;
 
@@ -135,13 +143,73 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
             return;
         }
 
+        if (!QuestionBankService.EnsureInstance().HasQuestions)
+        {
+            const string questionBankRequiredMessage =
+                "Load at least one question workbook before starting the game.";
+            roomStatusText.text = questionBankRequiredMessage;
+            SetQuestionWorkbookPanelVisible(true);
+            SetQuestionWorkbookStatus(
+                "No questions loaded. Choose a .xlsx or .csv file, then select Load Questions.");
+            Debug.LogWarning(questionBankRequiredMessage, this);
+            return;
+        }
+
+        if (!Application.CanStreamedLevelBeLoaded("MainGame"))
+        {
+            const string missingSceneMessage =
+                "MainGame is not enabled in File > Build Settings.";
+            roomStatusText.text = missingSceneMessage;
+            Debug.LogError(missingSceneMessage, this);
+            return;
+        }
+
         // Prevent players from entering after gameplay starts.
         PhotonNetwork.CurrentRoom.IsOpen = false;
         PhotonNetwork.CurrentRoom.IsVisible = false;
 
         roomStatusText.text = "Loading Digging Deeper...";
+        Debug.Log("Loading MainGame for all room players.", this);
 
-        PhotonNetwork.LoadLevel("GameScene");
+        PhotonNetwork.LoadLevel("MainGame");
+    }
+
+    public void BrowseForQuestionWorkbook()
+    {
+        if (!CanManageQuestionWorkbook())
+        {
+            SetQuestionWorkbookStatus("Only the room host can load questions.");
+            return;
+        }
+
+        QuestionBankService questionBank = QuestionBankService.EnsureInstance();
+
+        if (!questionBank.TryOpenWorkbookPicker(out string workbookPath))
+        {
+            SetQuestionWorkbookStatus("Enter a workbook path when running a built player.");
+            return;
+        }
+
+        if (questionWorkbookPathInput != null)
+        {
+            questionWorkbookPathInput.text = workbookPath;
+        }
+
+        LoadQuestionWorkbook(workbookPath);
+    }
+
+    public void LoadQuestionWorkbookFromInput()
+    {
+        if (!CanManageQuestionWorkbook())
+        {
+            SetQuestionWorkbookStatus("Only the room host can load questions.");
+            return;
+        }
+
+        string workbookPath = questionWorkbookPathInput != null
+            ? questionWorkbookPathInput.text
+            : string.Empty;
+        LoadQuestionWorkbook(workbookPath);
     }
 
     public void LeaveRoom()
@@ -218,9 +286,60 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         PhotonNetwork.NickName = requestedName;
     }
 
+    private void LoadQuestionWorkbook(string workbookPath)
+    {
+        QuestionBankService questionBank = QuestionBankService.EnsureInstance();
+        questionBank.TryLoadWorkbook(workbookPath, out string status);
+        SetQuestionWorkbookStatus(status);
+
+        if (PhotonNetwork.InRoom)
+        {
+            RefreshRoomUI();
+        }
+    }
+
+    private bool CanManageQuestionWorkbook()
+    {
+        return PhotonNetwork.InRoom && PhotonNetwork.IsMasterClient;
+    }
+
+    private void RefreshQuestionWorkbookStatus()
+    {
+        QuestionBankService questionBank = QuestionBankService.EnsureInstance();
+
+        if (!questionBank.HasQuestions)
+        {
+            SetQuestionWorkbookStatus("No question workbook loaded.");
+            return;
+        }
+
+        int questionsWithoutAnswerKeys = 0;
+
+        foreach (QuizQuestion question in questionBank.Questions)
+        {
+            if (!question.HasCorrectOption)
+            {
+                questionsWithoutAnswerKeys++;
+            }
+        }
+
+        SetQuestionWorkbookStatus(questionsWithoutAnswerKeys == 0
+            ? $"{questionBank.Questions.Count} questions loaded."
+            : $"{questionBank.Questions.Count} questions loaded; {questionsWithoutAnswerKeys} answer key(s) remain.");
+    }
+
+    private void SetQuestionWorkbookStatus(string status)
+    {
+        if (questionWorkbookStatusText != null)
+        {
+            questionWorkbookStatusText.text = status;
+        }
+    }
+
     private void ShowLobbyPanel()
     {
         ShowOnlyPanel(lobbyPanel);
+        SetQuestionWorkbookPanelVisible(false);
         lobbyStatusText.text = "Connected. Create or join a room.";
         SetLobbyButtonsInteractable(true);
     }
@@ -269,10 +388,14 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         playerListText.text = playerListBuilder.ToString();
 
         startGameButton.gameObject.SetActive(PhotonNetwork.IsMasterClient);
+        SetQuestionWorkbookPanelVisible(PhotonNetwork.IsMasterClient);
 
         if (PhotonNetwork.IsMasterClient)
         {
-            roomStatusText.text = "You are the host. Start when everyone is ready.";
+            RefreshQuestionWorkbookStatus();
+            roomStatusText.text = QuestionBankService.EnsureInstance().HasQuestions
+                ? "You are the host. Start when everyone is ready."
+                : "Load a question workbook before starting the game.";
         }
         else
         {
@@ -284,6 +407,14 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
     {
         createRoomButton.interactable = interactable;
         joinRoomButton.interactable = interactable;
+    }
+
+    private void SetQuestionWorkbookPanelVisible(bool isVisible)
+    {
+        if (questionWorkbookPanel != null)
+        {
+            questionWorkbookPanel.SetActive(isVisible);
+        }
     }
 
     private void ShowOnlyPanel(GameObject panelToShow)

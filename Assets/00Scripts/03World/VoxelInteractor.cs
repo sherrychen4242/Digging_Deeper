@@ -1,0 +1,186 @@
+using Photon.Pun;
+using UnityEngine;
+using UnityEngine.EventSystems;
+
+[DisallowMultipleComponent]
+[RequireComponent(typeof(NetworkPlayerController))]
+[RequireComponent(typeof(PhotonView))]
+public sealed class VoxelInteractor : MonoBehaviourPun
+{
+    [SerializeField] private float maximumTargetDistance = 6f;
+    [SerializeField] private LayerMask targetLayers = ~0;
+
+    private NetworkPlayerController playerController;
+    private VoxelSelectionOutline selectionOutline;
+    private Vector3Int targetedVoxel;
+    private bool hasTarget;
+
+    private void Awake()
+    {
+        playerController = GetComponent<NetworkPlayerController>();
+    }
+
+    private void Start()
+    {
+        if (!photonView.IsMine)
+        {
+            return;
+        }
+
+        selectionOutline = new VoxelSelectionOutline();
+    }
+
+    private void Update()
+    {
+        if (!photonView.IsMine || playerController.LocalPlayerCamera == null)
+        {
+            return;
+        }
+
+        ProceduralVoxelWorld world = ProceduralVoxelWorld.Instance;
+
+        if (world == null || !world.IsGenerated)
+        {
+            SetTarget(false, default, null);
+            return;
+        }
+
+        Ray ray = playerController.LocalPlayerCamera.ViewportPointToRay(
+            new Vector3(0.5f, 0.5f, 0f));
+
+        Vector3Int voxelPosition = default;
+        bool hitVoxel = Physics.Raycast(
+            ray,
+            out RaycastHit hit,
+            maximumTargetDistance,
+            targetLayers,
+            QueryTriggerInteraction.Ignore) &&
+            world.TryGetVoxelFromHit(hit, out voxelPosition);
+
+        SetTarget(hitVoxel, voxelPosition, world);
+
+        if (!hasTarget || !Input.GetMouseButtonDown(0) || IsPointerOverUi())
+        {
+            return;
+        }
+
+        world.RequestDestroyVoxel(targetedVoxel);
+    }
+
+    private void SetTarget(bool canTarget, Vector3Int voxelPosition, ProceduralVoxelWorld world)
+    {
+        hasTarget = canTarget;
+
+        if (selectionOutline == null)
+        {
+            return;
+        }
+
+        selectionOutline.SetVisible(canTarget);
+
+        if (!canTarget)
+        {
+            return;
+        }
+
+        targetedVoxel = voxelPosition;
+        selectionOutline.SetPosition(world.GetVoxelCenter(voxelPosition));
+    }
+
+    private static bool IsPointerOverUi()
+    {
+        return EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+    }
+
+    private void OnDestroy()
+    {
+        selectionOutline?.Dispose();
+    }
+}
+
+public sealed class VoxelSelectionOutline
+{
+    private static readonly Vector3[] Corners =
+    {
+        new Vector3(-0.51f, -0.51f, -0.51f),
+        new Vector3(0.51f, -0.51f, -0.51f),
+        new Vector3(0.51f, 0.51f, -0.51f),
+        new Vector3(-0.51f, 0.51f, -0.51f),
+        new Vector3(-0.51f, -0.51f, 0.51f),
+        new Vector3(0.51f, -0.51f, 0.51f),
+        new Vector3(0.51f, 0.51f, 0.51f),
+        new Vector3(-0.51f, 0.51f, 0.51f)
+    };
+
+    private static readonly int[,] Edges =
+    {
+        { 0, 1 }, { 1, 2 }, { 2, 3 }, { 3, 0 },
+        { 4, 5 }, { 5, 6 }, { 6, 7 }, { 7, 4 },
+        { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 }
+    };
+
+    private readonly GameObject outlineObject;
+    private readonly Material outlineMaterial;
+
+    public VoxelSelectionOutline()
+    {
+        outlineObject = new GameObject("VoxelSelectionOutline");
+        outlineMaterial = CreateOutlineMaterial();
+
+        for (int edgeIndex = 0; edgeIndex < Edges.GetLength(0); edgeIndex++)
+        {
+            GameObject edgeObject = new GameObject($"Edge_{edgeIndex}");
+            edgeObject.transform.SetParent(outlineObject.transform, false);
+
+            LineRenderer lineRenderer = edgeObject.AddComponent<LineRenderer>();
+            lineRenderer.material = outlineMaterial;
+            lineRenderer.useWorldSpace = false;
+            lineRenderer.positionCount = 2;
+            lineRenderer.startWidth = 0.025f;
+            lineRenderer.endWidth = 0.025f;
+            lineRenderer.startColor = new Color(1f, 0.88f, 0.05f);
+            lineRenderer.endColor = new Color(1f, 0.88f, 0.05f);
+            lineRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            lineRenderer.receiveShadows = false;
+            lineRenderer.SetPosition(0, Corners[Edges[edgeIndex, 0]]);
+            lineRenderer.SetPosition(1, Corners[Edges[edgeIndex, 1]]);
+        }
+
+        SetVisible(false);
+    }
+
+    public void SetPosition(Vector3 position)
+    {
+        outlineObject.transform.position = position;
+    }
+
+    public void SetVisible(bool isVisible)
+    {
+        outlineObject.SetActive(isVisible);
+    }
+
+    public void Dispose()
+    {
+        if (outlineObject != null)
+        {
+            Object.Destroy(outlineObject);
+        }
+
+        if (outlineMaterial != null)
+        {
+            Object.Destroy(outlineMaterial);
+        }
+    }
+
+    private static Material CreateOutlineMaterial()
+    {
+        Shader shader = Shader.Find("Sprites/Default");
+
+        if (shader == null)
+        {
+            shader = Shader.Find("Universal Render Pipeline/Unlit");
+        }
+
+        return new Material(shader);
+    }
+}
