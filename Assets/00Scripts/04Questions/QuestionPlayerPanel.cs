@@ -5,6 +5,8 @@ using UnityEngine.UI;
 
 public sealed class QuestionPlayerPanel : MonoBehaviour
 {
+    private const float AnswerResultDisplayDuration = 2f;
+
     [SerializeField] private GameObject questionPanel;
     [SerializeField] private TMP_Text questionText;
     [SerializeField] private TMP_Text countdownText;
@@ -16,9 +18,12 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
     private QuestionRoundManager roundManager;
     private int displayedQuestionIndex = -1;
     private bool eventsBound;
+    private bool isWaitingToCloseAfterAnswer;
+    private float hideQuestionPanelAtTime;
 
     private void Start()
     {
+        ResumeLocalGameplay();
         SetPanelVisible(false);
         TryBindEvents();
     }
@@ -30,9 +35,18 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
         if (roundManager == null || !roundManager.ShouldShowQuestionForLocalPlayer ||
             roundManager.IsCurrentQuestionExpired)
         {
+            isWaitingToCloseAfterAnswer = false;
             SetPanelVisible(false);
             return;
         }
+
+        if (isWaitingToCloseAfterAnswer && Time.unscaledTime >= hideQuestionPanelAtTime)
+        {
+            SetPanelVisible(false);
+            return;
+        }
+
+        EnsureQuestionCursorVisible();
 
         if (displayedQuestionIndex != roundManager.CurrentQuestionIndex)
         {
@@ -47,6 +61,7 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
 
     private void OnDestroy()
     {
+        ResumeLocalGameplay();
         UnbindEvents();
     }
 
@@ -78,11 +93,9 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
         }
 
         SetOptionButtonsInteractable(false);
-
-        if (feedbackText != null)
-        {
-            feedbackText.text = "Answer submitted.";
-        }
+        ShowLocalAnswerFeedback(optionIndex);
+        isWaitingToCloseAfterAnswer = true;
+        hideQuestionPanelAtTime = Time.unscaledTime + AnswerResultDisplayDuration;
     }
 
     private void TryBindEvents()
@@ -143,6 +156,7 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
     private void HandleQuestionChanged()
     {
         displayedQuestionIndex = -1;
+        isWaitingToCloseAfterAnswer = false;
 
         if (roundManager != null && roundManager.ShouldShowQuestionForLocalPlayer)
         {
@@ -158,6 +172,35 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
                 ? $"Correct. +{energyReward} energy"
                 : $"Incorrect. +{energyReward} energy";
         }
+
+        isWaitingToCloseAfterAnswer = true;
+        hideQuestionPanelAtTime = Time.unscaledTime + AnswerResultDisplayDuration;
+    }
+
+    private void ShowLocalAnswerFeedback(int selectedOptionIndex)
+    {
+        if (feedbackText == null || questionBank == null || roundManager == null)
+        {
+            return;
+        }
+
+        QuizQuestion currentQuestion =
+            questionBank.GetQuestion(roundManager.CurrentQuestionIndex);
+
+        if (currentQuestion == null || !currentQuestion.HasCorrectOption)
+        {
+            feedbackText.text = "Answer submitted.";
+            return;
+        }
+
+        bool isCorrect = selectedOptionIndex == currentQuestion.CorrectOptionIndex;
+        int energyReward = isCorrect
+            ? QuestionRoundManager.CorrectAnswerEnergyReward
+            : QuestionRoundManager.IncorrectAnswerEnergyReward;
+
+        feedbackText.text = isCorrect
+            ? $"Correct. +{energyReward} energy"
+            : $"Incorrect. +{energyReward} energy";
     }
 
     private void ShowCurrentQuestion()
@@ -195,6 +238,7 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
             feedbackText.text = string.Empty;
         }
 
+        isWaitingToCloseAfterAnswer = false;
         SetOptionButtonsInteractable(!roundManager.HasSubmittedLocalAnswer);
         SetPanelVisible(true);
     }
@@ -213,14 +257,31 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
 
         if (isVisible)
         {
-            Cursor.lockState = CursorLockMode.None;
-            Cursor.visible = true;
+            PauseLocalGameplay();
+            EnsureQuestionCursorVisible();
         }
         else
         {
+            ResumeLocalGameplay();
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
         }
+    }
+
+    private static void PauseLocalGameplay()
+    {
+        Time.timeScale = 0f;
+    }
+
+    private static void ResumeLocalGameplay()
+    {
+        Time.timeScale = 1f;
+    }
+
+    private static void EnsureQuestionCursorVisible()
+    {
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
     }
 
     private void SetOptionButtonsInteractable(bool interactable)

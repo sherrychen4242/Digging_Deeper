@@ -45,7 +45,15 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     [SerializeField] private int worldSize = 100;
     [SerializeField] private int chunkSize = 10;
     [SerializeField] private Vector3 worldOrigin = new Vector3(-50f, 0f, -50f);
+    [SerializeField] private GameObject earthCubePrefab;
     [SerializeField] private Material cubeMaterial;
+
+    [Header("Prefabs & Effects")]
+    [SerializeField] private GameObject monsterPrefab;
+    [SerializeField] private GameObject potionPrefab;
+    [SerializeField] private GameObject diamondPrefab;
+    [SerializeField] private GameObject earthDestroyParticleEffectPrefab;
+    [SerializeField] private float earthDestroyEffectFallbackLifetime = 4f;
 
     [Header("Cube Contents")]
     [SerializeField, Range(0, 100)] private int monsterChancePercent = 2;
@@ -55,6 +63,8 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     [Header("Interaction")]
     [SerializeField] private float maximumDestroyDistance = 5f;
     [SerializeField] private float pickupDistance = 2f;
+    [SerializeField] private float pickupMagnetDistance = 3f;
+    [SerializeField] private float pickupMagnetMoveSpeed = 11f;
 
     [Header("Monster")]
     [SerializeField] private float monsterMoveSpeed = 2f;
@@ -65,6 +75,8 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     public int WorldSize => worldSize;
     public int VoxelDestructionCost => VoxelDestructionEnergyCost;
     public float PickupDistance => pickupDistance;
+    public float PickupMagnetDistance => pickupMagnetDistance;
+    public float PickupMagnetMoveSpeed => pickupMagnetMoveSpeed;
     public float MonsterMoveSpeed => monsterMoveSpeed;
     public float MonsterAttackDistance => monsterAttackDistance;
     public float MonsterAttackInterval => monsterAttackInterval;
@@ -413,6 +425,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             return;
         }
 
+        SpawnEarthDestroyEffect(GetVoxelCenter(voxelPosition));
         RebuildAffectedChunks(voxelPosition);
     }
 
@@ -502,7 +515,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         PlayerStats playerStats = PlayerStats.FindForActorNumber(actorNumber);
 
         if (playerStats == null || !playerStats.IsAlive ||
-            Vector3.Distance(playerStats.transform.position, reward.Position) > pickupDistance)
+            Vector3.Distance(playerStats.transform.position, reward.Position) > pickupMagnetDistance)
         {
             return;
         }
@@ -578,7 +591,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
         GameObject rewardObject = new GameObject($"{reward.Content}Reward_{rewardId}");
         WorldRewardPickup pickup = rewardObject.AddComponent<WorldRewardPickup>();
-        pickup.Initialize(this, rewardId, reward.Content, reward.Position);
+        pickup.Initialize(this, rewardId, reward.Content, reward.Position, GetRewardPrefab(reward.Content));
         rewardObjects.Add(rewardId, pickup);
     }
 
@@ -591,8 +604,18 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
         GameObject monsterObject = new GameObject($"Monster_{monsterId}");
         WorldMonster monster = monsterObject.AddComponent<WorldMonster>();
-        monster.Initialize(this, monsterId, position);
+        monster.Initialize(this, monsterId, position, monsterPrefab);
         monsters.Add(monsterId, monster);
+    }
+
+    private GameObject GetRewardPrefab(VoxelContent content)
+    {
+        return content switch
+        {
+            VoxelContent.Potion => potionPrefab,
+            VoxelContent.Diamonds => diamondPrefab,
+            _ => null
+        };
     }
 
     private void RemoveReward(int rewardId)
@@ -676,6 +699,16 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             return cubeMaterial;
         }
 
+        if (earthCubePrefab != null)
+        {
+            Renderer prefabRenderer = earthCubePrefab.GetComponentInChildren<Renderer>();
+
+            if (prefabRenderer != null && prefabRenderer.sharedMaterial != null)
+            {
+                return prefabRenderer.sharedMaterial;
+            }
+        }
+
         if (generatedCubeMaterial == null)
         {
             Shader shader = Shader.Find("Universal Render Pipeline/Lit");
@@ -692,6 +725,42 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         }
 
         return generatedCubeMaterial;
+    }
+
+    private void SpawnEarthDestroyEffect(Vector3 position)
+    {
+        if (earthDestroyParticleEffectPrefab == null)
+        {
+            return;
+        }
+
+        GameObject effect = Instantiate(
+            earthDestroyParticleEffectPrefab,
+            position,
+            Quaternion.identity,
+            transform);
+
+        float destroyAfterSeconds = CalculateEffectLifetime(effect);
+        Destroy(effect, destroyAfterSeconds);
+    }
+
+    private float CalculateEffectLifetime(GameObject effect)
+    {
+        float lifetime = earthDestroyEffectFallbackLifetime;
+        ParticleSystem[] particleSystems = effect.GetComponentsInChildren<ParticleSystem>();
+
+        foreach (ParticleSystem particleSystem in particleSystems)
+        {
+            ParticleSystem.MainModule main = particleSystem.main;
+            float particleLifetime = main.duration + main.startLifetime.constantMax;
+
+            if (particleLifetime > lifetime)
+            {
+                lifetime = particleLifetime;
+            }
+        }
+
+        return Mathf.Max(0.1f, lifetime);
     }
 
     private void ClearWorld()
@@ -910,21 +979,38 @@ public sealed class WorldRewardPickup : MonoBehaviour
         ProceduralVoxelWorld owningWorld,
         int id,
         VoxelContent content,
-        Vector3 position)
+        Vector3 position,
+        GameObject visualPrefab)
     {
         world = owningWorld;
         rewardId = id;
         transform.position = position;
 
-        GameObject visual = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        visual.name = "Visual";
-        visual.transform.SetParent(transform, false);
-        visual.transform.localScale = Vector3.one * VisualScale;
-        Destroy(visual.GetComponent<Collider>());
+        if (visualPrefab != null)
+        {
+            GameObject visualInstance = Instantiate(visualPrefab, transform);
+            visualInstance.transform.localPosition = Vector3.zero;
+            visualInstance.transform.localRotation = Quaternion.identity;
 
-        Renderer visualRenderer = visual.GetComponent<Renderer>();
-        visualRenderer.material.color =
-            content == VoxelContent.Potion ? new Color(0.2f, 0.9f, 0.3f) : new Color(0.1f, 0.8f, 1f);
+            Collider[] colliders = visualInstance.GetComponentsInChildren<Collider>();
+
+            foreach (Collider collider in colliders)
+            {
+                collider.enabled = false;
+            }
+        }
+        else
+        {
+            GameObject visual = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            visual.name = "Visual";
+            visual.transform.SetParent(transform, false);
+            visual.transform.localScale = Vector3.one * VisualScale;
+            Destroy(visual.GetComponent<Collider>());
+
+            Renderer visualRenderer = visual.GetComponent<Renderer>();
+            visualRenderer.material.color =
+                content == VoxelContent.Potion ? new Color(0.2f, 0.9f, 0.3f) : new Color(0.1f, 0.8f, 1f);
+        }
     }
 
     private void Update()
@@ -934,7 +1020,18 @@ public sealed class WorldRewardPickup : MonoBehaviour
             return;
         }
 
-        if (Vector3.Distance(transform.position, PlayerStats.LocalPlayer.transform.position) > world.PickupDistance)
+        Transform localPlayerTransform = PlayerStats.LocalPlayer.transform;
+        float distanceToPlayer = Vector3.Distance(transform.position, localPlayerTransform.position);
+
+        if (distanceToPlayer <= world.PickupMagnetDistance)
+        {
+            transform.position = Vector3.MoveTowards(
+                transform.position,
+                localPlayerTransform.position,
+                world.PickupMagnetMoveSpeed * Time.deltaTime);
+        }
+
+        if (Vector3.Distance(transform.position, localPlayerTransform.position) > world.PickupDistance)
         {
             return;
         }
@@ -954,19 +1051,39 @@ public sealed class WorldMonster : MonoBehaviour
     private float nextPositionSyncTime;
     private float nextAttackTime;
 
-    public void Initialize(ProceduralVoxelWorld owningWorld, int id, Vector3 position)
+    public void Initialize(
+        ProceduralVoxelWorld owningWorld,
+        int id,
+        Vector3 position,
+        GameObject visualPrefab)
     {
         world = owningWorld;
         monsterId = id;
         transform.position = position;
         networkPosition = position;
 
-        GameObject visual = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-        visual.name = "Visual";
-        visual.transform.SetParent(transform, false);
-        visual.transform.localScale = new Vector3(0.65f, 0.65f, 0.65f);
-        Destroy(visual.GetComponent<Collider>());
-        visual.GetComponent<Renderer>().material.color = new Color(0.85f, 0.15f, 0.15f);
+        if (visualPrefab != null)
+        {
+            GameObject visualInstance = Instantiate(visualPrefab, transform);
+            visualInstance.transform.localPosition = Vector3.zero;
+            visualInstance.transform.localRotation = Quaternion.identity;
+
+            Collider[] colliders = visualInstance.GetComponentsInChildren<Collider>();
+
+            foreach (Collider collider in colliders)
+            {
+                collider.enabled = false;
+            }
+        }
+        else
+        {
+            GameObject visual = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            visual.name = "Visual";
+            visual.transform.SetParent(transform, false);
+            visual.transform.localScale = new Vector3(0.65f, 0.65f, 0.65f);
+            Destroy(visual.GetComponent<Collider>());
+            visual.GetComponent<Renderer>().material.color = new Color(0.85f, 0.15f, 0.15f);
+        }
     }
 
     public void ApplyNetworkPosition(Vector3 position)
