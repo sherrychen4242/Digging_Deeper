@@ -7,7 +7,7 @@ using UnityEngine.EventSystems;
 [RequireComponent(typeof(PhotonView))]
 public sealed class VoxelInteractor : MonoBehaviourPun
 {
-    [SerializeField] private float maximumTargetDistance = 6f;
+    [SerializeField] private float maximumTargetDistance = 5f;
     [SerializeField] private LayerMask targetLayers = ~0;
 
     private NetworkPlayerController playerController;

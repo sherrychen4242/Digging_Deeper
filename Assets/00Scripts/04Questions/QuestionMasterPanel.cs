@@ -7,8 +7,11 @@ using UnityEngine;
 
 public sealed class QuestionMasterPanel : MonoBehaviour
 {
+    private const string HostQuizMenuToggleButtonName = "ToggleHostQuizMenuButton";
+
     [Header("Panel")]
     [SerializeField] private GameObject masterControlRoot;
+    [SerializeField] private GameObject hostQuizMenuToggleButton;
     [SerializeField] private TMP_Text statusText;
 
     [Header("Question Selection")]
@@ -61,6 +64,7 @@ public sealed class QuestionMasterPanel : MonoBehaviour
         if (PhotonNetwork.IsMasterClient && masterControlRoot != null)
         {
             masterControlRoot.SetActive(true);
+            UpdateCursorState();
         }
     }
 
@@ -69,6 +73,7 @@ public sealed class QuestionMasterPanel : MonoBehaviour
         if (masterControlRoot != null)
         {
             masterControlRoot.SetActive(false);
+            UpdateCursorState();
         }
     }
 
@@ -80,6 +85,7 @@ public sealed class QuestionMasterPanel : MonoBehaviour
         }
 
         masterControlRoot.SetActive(!masterControlRoot.activeSelf);
+        UpdateCursorState();
     }
 
     public void SelectQuestion(int questionIndex)
@@ -135,8 +141,16 @@ public sealed class QuestionMasterPanel : MonoBehaviour
     {
         bool isMasterClient = PhotonNetwork.IsMasterClient;
 
+        ResolveHostToggleReference();
+
+        if (hostQuizMenuToggleButton != null)
+        {
+            hostQuizMenuToggleButton.SetActive(isMasterClient);
+        }
+
         if (hasRecordedAuthority && wasMasterClient == isMasterClient)
         {
+            UpdateCursorState();
             return;
         }
 
@@ -146,6 +160,50 @@ public sealed class QuestionMasterPanel : MonoBehaviour
         if (masterControlRoot != null)
         {
             masterControlRoot.SetActive(isMasterClient);
+        }
+
+        UpdateCursorState();
+    }
+
+    private void ResolveHostToggleReference()
+    {
+        if (hostQuizMenuToggleButton != null)
+        {
+            return;
+        }
+
+        Transform foundToggleTransform = transform.Find(HostQuizMenuToggleButtonName);
+
+        if (foundToggleTransform == null)
+        {
+            GameObject foundToggleObject = GameObject.Find(HostQuizMenuToggleButtonName);
+            foundToggleTransform = foundToggleObject != null
+                ? foundToggleObject.transform
+                : null;
+        }
+
+        if (foundToggleTransform != null)
+        {
+            hostQuizMenuToggleButton = foundToggleTransform.gameObject;
+        }
+    }
+
+    private void UpdateCursorState()
+    {
+        bool shouldShowCursor =
+            PhotonNetwork.IsMasterClient &&
+            masterControlRoot != null &&
+            masterControlRoot.activeSelf;
+
+        if (shouldShowCursor)
+        {
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+        else
+        {
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
         }
     }
 

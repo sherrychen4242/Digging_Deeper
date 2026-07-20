@@ -16,6 +16,10 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
     [SerializeField] private float gravity = -20f;
     [SerializeField] private float maxLookAngle = 60f;
 
+    [Header("Jumping")]
+    [SerializeField] private float jumpHeight = 3f;
+    [SerializeField] private int maximumJumpCount = 3;
+
     [Header("Local Components")]
     [SerializeField] private Camera localPlayerCamera;
 
@@ -24,6 +28,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
     private CharacterController characterController;
     private PlayerStats playerStats;
     private float verticalVelocity;
+    private int jumpsUsed;
     private float cameraPitch;
     private Transform nameTagTransform;
     private TextMeshPro nameTagText;
@@ -134,9 +139,16 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
 
         horizontalMovement = UnityEngine.Vector3.ClampMagnitude(horizontalMovement, 1f);
 
-        if (characterController.isGrounded && verticalVelocity < 0f)
+        if (characterController.isGrounded && verticalVelocity <= 0f)
         {
             verticalVelocity = -2f;
+            jumpsUsed = 0;
+        }
+
+        if (Input.GetKeyDown(KeyCode.Space) && jumpsUsed < maximumJumpCount)
+        {
+            verticalVelocity = Mathf.Sqrt(jumpHeight * -2f * gravity);
+            jumpsUsed++;
         }
 
         verticalVelocity += gravity * Time.deltaTime;

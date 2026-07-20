@@ -1,4 +1,5 @@
 using TMPro;
+using Photon.Pun;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -203,6 +204,22 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
         if (questionPanel != null && questionPanel.activeSelf != isVisible)
         {
             questionPanel.SetActive(isVisible);
+        }
+
+        if (PhotonNetwork.IsMasterClient)
+        {
+            return;
+        }
+
+        if (isVisible)
+        {
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+        else
+        {
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
         }
     }
 

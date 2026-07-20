@@ -36,16 +36,29 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
     private const string GameVersion = "0.1";
     private const byte MaximumPlayers = 60;
 
+    public override void OnEnable()
+    {
+        base.OnEnable();
+        SetMenuCursorState();
+    }
+
+    public override void OnDisable()
+    {
+        base.OnDisable();
+    }
+
     private void Awake()
     {
         // When the Master Client loads a scene through PhotonNetwork.LoadLevel,
         // every other player in the room will load the same scene.
         PhotonNetwork.AutomaticallySyncScene = true;
         QuestionBankService.EnsureInstance();
+        SetMenuCursorState();
     }
 
     private void Start()
     {
+        SetMenuCursorState();
         ShowOnlyPanel(connectionPanel);
         SetLobbyButtonsInteractable(false);
         SetQuestionWorkbookPanelVisible(false);
@@ -419,8 +432,15 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
 
     private void ShowOnlyPanel(GameObject panelToShow)
     {
+        SetMenuCursorState();
         connectionPanel.SetActive(panelToShow == connectionPanel);
         lobbyPanel.SetActive(panelToShow == lobbyPanel);
         roomPanel.SetActive(panelToShow == roomPanel);
+    }
+
+    private static void SetMenuCursorState()
+    {
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
     }
 }

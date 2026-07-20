@@ -53,7 +53,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     [SerializeField, Range(0, 100)] private int diamondChancePercent = 10;
 
     [Header("Interaction")]
-    [SerializeField] private float maximumDestroyDistance = 6.5f;
+    [SerializeField] private float maximumDestroyDistance = 5f;
     [SerializeField] private float pickupDistance = 2f;
 
     [Header("Monster")]
