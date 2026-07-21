@@ -41,7 +41,7 @@ public sealed class VoxelInteractor : MonoBehaviourPun
 
         if (world == null || !world.IsGenerated)
         {
-            SetTarget(false, default, null);
+            SetTarget(false, default, default, world);
             return;
         }
 
@@ -49,6 +49,7 @@ public sealed class VoxelInteractor : MonoBehaviourPun
             new Vector3(0.5f, 0.5f, 0f));
 
         Vector3Int voxelPosition = default;
+        Vector3 highlightPosition = default;
         bool hitVoxel = Physics.Raycast(
             ray,
             out RaycastHit hit,
@@ -57,7 +58,14 @@ public sealed class VoxelInteractor : MonoBehaviourPun
             QueryTriggerInteraction.Ignore) &&
             world.TryGetVoxelFromHit(hit, out voxelPosition);
 
-        SetTarget(hitVoxel, voxelPosition, world);
+        if (hitVoxel)
+        {
+            highlightPosition = hit.collider != null
+                ? hit.collider.bounds.center
+                : world.GetVoxelCenter(voxelPosition);
+        }
+
+        SetTarget(hitVoxel, voxelPosition, highlightPosition, world);
 
         if (!hasTarget || !Input.GetMouseButtonDown(0) || IsPointerOverUi())
         {
@@ -67,7 +75,7 @@ public sealed class VoxelInteractor : MonoBehaviourPun
         world.RequestDestroyVoxel(targetedVoxel);
     }
 
-    private void SetTarget(bool canTarget, Vector3Int voxelPosition, ProceduralVoxelWorld world)
+    private void SetTarget(bool canTarget, Vector3Int voxelPosition, Vector3 highlightPosition, ProceduralVoxelWorld world)
     {
         hasTarget = canTarget;
 
@@ -84,7 +92,7 @@ public sealed class VoxelInteractor : MonoBehaviourPun
         }
 
         targetedVoxel = voxelPosition;
-        selectionOutline.SetPosition(world.GetVoxelCenter(voxelPosition));
+        selectionOutline.SetPosition(highlightPosition);
     }
 
     private static bool IsPointerOverUi()

@@ -1116,11 +1116,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 5711e1653b3ac4193bf6fcdd9edc4832, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ProceduralVoxelWorld
-  worldSize: 100
+  worldSize: 20
   chunkSize: 10
-  worldOrigin: {x: -50, y: 0, z: -50}
-  earthCubePrefab: {fileID: 0}
-  cubeMaterial: {fileID: 0}
+  worldOrigin: {x: 0, y: 0, z: 0}
+  earthCubePrefab: {fileID: 1018983067441114, guid: 8f1516f12ec66484ca62b9f41e10c35b, type: 3}
   monsterPrefab: {fileID: 0}
   potionPrefab: {fileID: 0}
   diamondPrefab: {fileID: 0}

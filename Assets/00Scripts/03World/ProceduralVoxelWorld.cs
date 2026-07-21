@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using Photon.Pun;
 using Photon.Realtime;
 using UnityEngine;
-using UnityEngine.Rendering;
 using EventData = ExitGames.Client.Photon.EventData;
 using Hashtable = ExitGames.Client.Photon.Hashtable;
 using SendOptions = ExitGames.Client.Photon.SendOptions;
@@ -42,11 +41,10 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     public static ProceduralVoxelWorld Instance { get; private set; }
 
     [Header("World Shape")]
-    [SerializeField] private int worldSize = 100;
+    [SerializeField] private int worldSize = 50;
     [SerializeField] private int chunkSize = 10;
-    [SerializeField] private Vector3 worldOrigin = new Vector3(-50f, 0f, -50f);
+    [SerializeField] private Vector3 worldOrigin = new Vector3(-25f, 0f, -25f);
     [SerializeField] private GameObject earthCubePrefab;
-    [SerializeField] private Material cubeMaterial;
 
     [Header("Prefabs & Effects")]
     [SerializeField] private GameObject monsterPrefab;
@@ -83,14 +81,13 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     public int MonsterDamage => monsterDamage;
     public bool IsGenerated { get; private set; }
 
-    private readonly Dictionary<Vector3Int, VoxelChunk> chunks = new Dictionary<Vector3Int, VoxelChunk>();
+    private GameObject[] earthVoxelObjects;
     private readonly HashSet<int> destroyedVoxelIds = new HashSet<int>();
     private readonly Dictionary<int, RewardState> rewards = new Dictionary<int, RewardState>();
     private readonly Dictionary<int, WorldRewardPickup> rewardObjects = new Dictionary<int, WorldRewardPickup>();
     private readonly Dictionary<int, WorldMonster> monsters = new Dictionary<int, WorldMonster>();
 
     private Coroutine generationRoutine;
-    private Material generatedCubeMaterial;
     private int worldSeed;
     private bool hasWorldSeed;
 
@@ -125,11 +122,6 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         if (Instance == this)
         {
             Instance = null;
-        }
-
-        if (generatedCubeMaterial != null)
-        {
-            Destroy(generatedCubeMaterial);
         }
     }
 
@@ -190,19 +182,19 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     {
         voxelPosition = default;
 
-        if (hit.collider == null || hit.collider.GetComponent<VoxelChunk>() == null)
+        if (hit.collider == null)
         {
             return false;
         }
 
-        Vector3 localPoint = transform.InverseTransformPoint(
-            hit.point - (hit.normal * SurfacePointBias));
+        EarthVoxel earthVoxel = hit.collider.GetComponentInParent<EarthVoxel>();
 
-        voxelPosition = new Vector3Int(
-            Mathf.FloorToInt(localPoint.x),
-            Mathf.FloorToInt(localPoint.y),
-            Mathf.FloorToInt(localPoint.z));
+        if (earthVoxel == null)
+        {
+            return false;
+        }
 
+        voxelPosition = earthVoxel.VoxelPosition;
         return IsVoxelPresent(voxelPosition);
     }
 
@@ -344,22 +336,24 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
     private IEnumerator GenerateWorld()
     {
-        int chunksPerAxis = Mathf.CeilToInt(worldSize / (float)chunkSize);
-        int chunksBuiltThisFrame = 0;
+        int voxelsBuiltThisFrame = 0;
+        int maxVoxelCount = worldSize * worldSize * worldSize;
 
-        for (int x = 0; x < chunksPerAxis; x++)
+        earthVoxelObjects = new GameObject[maxVoxelCount];
+
+        for (int x = 0; x < worldSize; x++)
         {
-            for (int y = 0; y < chunksPerAxis; y++)
+            for (int y = 0; y < worldSize; y++)
             {
-                for (int z = 0; z < chunksPerAxis; z++)
+                for (int z = 0; z < worldSize; z++)
                 {
-                    Vector3Int chunkPosition = new Vector3Int(x, y, z);
-                    CreateChunk(chunkPosition);
-                    chunksBuiltThisFrame++;
+                    Vector3Int voxelPosition = new Vector3Int(x, y, z);
+                    CreateEarthVoxel(voxelPosition);
+                    voxelsBuiltThisFrame++;
 
-                    if (chunksBuiltThisFrame >= 16)
+                    if (voxelsBuiltThisFrame >= 256)
                     {
-                        chunksBuiltThisFrame = 0;
+                        voxelsBuiltThisFrame = 0;
                         yield return null;
                     }
                 }
@@ -370,17 +364,40 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         generationRoutine = null;
     }
 
-    private void CreateChunk(Vector3Int chunkPosition)
+    private void CreateEarthVoxel(Vector3Int voxelPosition)
     {
-        GameObject chunkObject = new GameObject(
-            $"VoxelChunk_{chunkPosition.x}_{chunkPosition.y}_{chunkPosition.z}");
-        chunkObject.layer = gameObject.layer;
-        chunkObject.transform.SetParent(transform, false);
-        chunkObject.transform.localPosition = (Vector3)(chunkPosition * chunkSize);
+        GameObject voxelObject;
 
-        VoxelChunk chunk = chunkObject.AddComponent<VoxelChunk>();
-        chunk.Initialize(this, chunkPosition, chunkSize, GetCubeMaterial());
-        chunks.Add(chunkPosition, chunk);
+        if (earthCubePrefab != null)
+        {
+            voxelObject = Instantiate(earthCubePrefab, transform);
+        }
+        else
+        {
+            voxelObject = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            voxelObject.transform.SetParent(transform, false);
+        }
+
+        voxelObject.name = $"EarthVoxel_{voxelPosition.x}_{voxelPosition.y}_{voxelPosition.z}";
+        voxelObject.layer = gameObject.layer;
+        voxelObject.transform.localPosition = (Vector3)voxelPosition + (Vector3.one * 0.5f);
+        voxelObject.transform.localRotation = Quaternion.identity;
+        voxelObject.transform.localScale = Vector3.one;
+
+        if (voxelObject.GetComponent<Collider>() == null)
+        {
+            voxelObject.AddComponent<BoxCollider>();
+        }
+
+        EarthVoxel earthVoxel = voxelObject.GetComponent<EarthVoxel>();
+
+        if (earthVoxel == null)
+        {
+            earthVoxel = voxelObject.AddComponent<EarthVoxel>();
+        }
+
+        earthVoxel.Initialize(voxelPosition);
+        earthVoxelObjects[GetVoxelId(voxelPosition)] = voxelObject;
     }
 
     private void TryDestroyVoxelOnMaster(int actorNumber, Vector3Int voxelPosition)
@@ -425,8 +442,8 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             return;
         }
 
+        DestroyEarthVoxel(voxelPosition);
         SpawnEarthDestroyEffect(GetVoxelCenter(voxelPosition));
-        RebuildAffectedChunks(voxelPosition);
     }
 
     private void SpawnVoxelContent(Vector3Int voxelPosition)
@@ -628,32 +645,26 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         }
     }
 
-    private void RebuildAffectedChunks(Vector3Int voxelPosition)
+    private void DestroyEarthVoxel(Vector3Int voxelPosition)
     {
-        RebuildChunkContaining(voxelPosition);
-        RebuildChunkContaining(voxelPosition + Vector3Int.right);
-        RebuildChunkContaining(voxelPosition + Vector3Int.left);
-        RebuildChunkContaining(voxelPosition + Vector3Int.up);
-        RebuildChunkContaining(voxelPosition + Vector3Int.down);
-        RebuildChunkContaining(voxelPosition + new Vector3Int(0, 0, 1));
-        RebuildChunkContaining(voxelPosition + new Vector3Int(0, 0, -1));
-    }
-
-    private void RebuildChunkContaining(Vector3Int voxelPosition)
-    {
-        if (!IsInBounds(voxelPosition))
+        if (earthVoxelObjects == null)
         {
             return;
         }
 
-        Vector3Int chunkPosition = new Vector3Int(
-            voxelPosition.x / chunkSize,
-            voxelPosition.y / chunkSize,
-            voxelPosition.z / chunkSize);
+        int voxelId = GetVoxelId(voxelPosition);
 
-        if (chunks.TryGetValue(chunkPosition, out VoxelChunk chunk))
+        if (voxelId < 0 || voxelId >= earthVoxelObjects.Length)
         {
-            chunk.Rebuild();
+            return;
+        }
+
+        GameObject voxelObject = earthVoxelObjects[voxelId];
+        earthVoxelObjects[voxelId] = null;
+
+        if (voxelObject != null)
+        {
+            Destroy(voxelObject);
         }
     }
 
@@ -690,41 +701,6 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         return voxelPosition.x >= 0 && voxelPosition.x < worldSize &&
             voxelPosition.y >= 0 && voxelPosition.y < worldSize &&
             voxelPosition.z >= 0 && voxelPosition.z < worldSize;
-    }
-
-    private Material GetCubeMaterial()
-    {
-        if (cubeMaterial != null)
-        {
-            return cubeMaterial;
-        }
-
-        if (earthCubePrefab != null)
-        {
-            Renderer prefabRenderer = earthCubePrefab.GetComponentInChildren<Renderer>();
-
-            if (prefabRenderer != null && prefabRenderer.sharedMaterial != null)
-            {
-                return prefabRenderer.sharedMaterial;
-            }
-        }
-
-        if (generatedCubeMaterial == null)
-        {
-            Shader shader = Shader.Find("Universal Render Pipeline/Lit");
-
-            if (shader == null)
-            {
-                shader = Shader.Find("Standard");
-            }
-
-            generatedCubeMaterial = new Material(shader)
-            {
-                color = new Color(0.39f, 0.28f, 0.16f)
-            };
-        }
-
-        return generatedCubeMaterial;
     }
 
     private void SpawnEarthDestroyEffect(Vector3 position)
@@ -769,11 +745,14 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         destroyedVoxelIds.Clear();
         rewards.Clear();
 
-        foreach (VoxelChunk chunk in chunks.Values)
+        if (earthVoxelObjects != null)
         {
-            if (chunk != null)
+            foreach (GameObject voxelObject in earthVoxelObjects)
             {
-                Destroy(chunk.gameObject);
+                if (voxelObject != null)
+                {
+                    Destroy(voxelObject);
+                }
             }
         }
 
@@ -793,9 +772,9 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             }
         }
 
-        chunks.Clear();
         rewardObjects.Clear();
         monsters.Clear();
+        earthVoxelObjects = null;
     }
 
     private static Vector3Int GetVoxelPosition(object eventData)
@@ -815,155 +794,13 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 }
 
 [DisallowMultipleComponent]
-public sealed class VoxelChunk : MonoBehaviour
+public sealed class EarthVoxel : MonoBehaviour
 {
-    private static readonly Vector3Int[] NeighborOffsets =
+    public Vector3Int VoxelPosition { get; private set; }
+
+    public void Initialize(Vector3Int voxelPosition)
     {
-        Vector3Int.right,
-        Vector3Int.left,
-        Vector3Int.up,
-        Vector3Int.down,
-        new Vector3Int(0, 0, 1),
-        new Vector3Int(0, 0, -1)
-    };
-
-    private static readonly Vector3[] FaceNormals =
-    {
-        Vector3.right,
-        Vector3.left,
-        Vector3.up,
-        Vector3.down,
-        Vector3.forward,
-        Vector3.back
-    };
-
-    private static readonly Vector3[,] FaceVertices =
-    {
-        { new Vector3(1f, 0f, 0f), new Vector3(1f, 1f, 0f), new Vector3(1f, 1f, 1f), new Vector3(1f, 0f, 1f) },
-        { new Vector3(0f, 0f, 1f), new Vector3(0f, 1f, 1f), new Vector3(0f, 1f, 0f), new Vector3(0f, 0f, 0f) },
-        { new Vector3(0f, 1f, 0f), new Vector3(0f, 1f, 1f), new Vector3(1f, 1f, 1f), new Vector3(1f, 1f, 0f) },
-        { new Vector3(0f, 0f, 1f), new Vector3(0f, 0f, 0f), new Vector3(1f, 0f, 0f), new Vector3(1f, 0f, 1f) },
-        { new Vector3(1f, 0f, 1f), new Vector3(1f, 1f, 1f), new Vector3(0f, 1f, 1f), new Vector3(0f, 0f, 1f) },
-        { new Vector3(0f, 0f, 0f), new Vector3(0f, 1f, 0f), new Vector3(1f, 1f, 0f), new Vector3(1f, 0f, 0f) }
-    };
-
-    private readonly List<Vector3> vertices = new List<Vector3>();
-    private readonly List<Vector3> normals = new List<Vector3>();
-    private readonly List<int> triangles = new List<int>();
-
-    private ProceduralVoxelWorld world;
-    private Vector3Int chunkPosition;
-    private int chunkSize;
-    private MeshFilter meshFilter;
-    private MeshRenderer meshRenderer;
-    private MeshCollider meshCollider;
-    private Mesh mesh;
-
-    public void Initialize(
-        ProceduralVoxelWorld owningWorld,
-        Vector3Int position,
-        int size,
-        Material material)
-    {
-        world = owningWorld;
-        chunkPosition = position;
-        chunkSize = size;
-
-        meshFilter = gameObject.AddComponent<MeshFilter>();
-        meshRenderer = gameObject.AddComponent<MeshRenderer>();
-        meshCollider = gameObject.AddComponent<MeshCollider>();
-        meshRenderer.sharedMaterial = material;
-
-        mesh = new Mesh
-        {
-            name = $"VoxelChunkMesh_{position.x}_{position.y}_{position.z}",
-            indexFormat = IndexFormat.UInt32
-        };
-
-        meshFilter.sharedMesh = mesh;
-        Rebuild();
-    }
-
-    public void Rebuild()
-    {
-        vertices.Clear();
-        normals.Clear();
-        triangles.Clear();
-
-        Vector3Int chunkStart = chunkPosition * chunkSize;
-        int maximumX = Mathf.Min(chunkStart.x + chunkSize, world.WorldSize);
-        int maximumY = Mathf.Min(chunkStart.y + chunkSize, world.WorldSize);
-        int maximumZ = Mathf.Min(chunkStart.z + chunkSize, world.WorldSize);
-
-        for (int x = chunkStart.x; x < maximumX; x++)
-        {
-            for (int y = chunkStart.y; y < maximumY; y++)
-            {
-                for (int z = chunkStart.z; z < maximumZ; z++)
-                {
-                    Vector3Int voxelPosition = new Vector3Int(x, y, z);
-
-                    if (!world.IsVoxelPresent(voxelPosition))
-                    {
-                        continue;
-                    }
-
-                    Vector3 localVoxelPosition = voxelPosition - chunkStart;
-
-                    for (int faceIndex = 0; faceIndex < NeighborOffsets.Length; faceIndex++)
-                    {
-                        if (!world.IsVoxelPresent(voxelPosition + NeighborOffsets[faceIndex]))
-                        {
-                            AddFace(localVoxelPosition, faceIndex);
-                        }
-                    }
-                }
-            }
-        }
-
-        mesh.Clear();
-
-        if (vertices.Count == 0)
-        {
-            meshCollider.sharedMesh = null;
-            meshRenderer.enabled = false;
-            return;
-        }
-
-        mesh.SetVertices(vertices);
-        mesh.SetNormals(normals);
-        mesh.SetTriangles(triangles, 0);
-        mesh.RecalculateBounds();
-
-        meshCollider.sharedMesh = null;
-        meshCollider.sharedMesh = mesh;
-        meshRenderer.enabled = true;
-    }
-
-    private void AddFace(Vector3 localVoxelPosition, int faceIndex)
-    {
-        int vertexStartIndex = vertices.Count;
-
-        for (int vertexIndex = 0; vertexIndex < 4; vertexIndex++)
-        {
-            vertices.Add(localVoxelPosition + FaceVertices[faceIndex, vertexIndex]);
-            normals.Add(FaceNormals[faceIndex]);
-        }
-
-        triangles.Add(vertexStartIndex);
-        triangles.Add(vertexStartIndex + 1);
-        triangles.Add(vertexStartIndex + 2);
-        triangles.Add(vertexStartIndex);
-        triangles.Add(vertexStartIndex + 2);
-        triangles.Add(vertexStartIndex + 3);
-    }
-
-    private void OnDestroy()
-    {
-        if (mesh != null)
-        {
-            Destroy(mesh);
-        }
+        VoxelPosition = voxelPosition;
     }
 }
 
