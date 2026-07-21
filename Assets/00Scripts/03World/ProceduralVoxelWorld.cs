@@ -829,6 +829,13 @@ public sealed class WorldRewardPickup : MonoBehaviour
             visualInstance.transform.localPosition = Vector3.zero;
             visualInstance.transform.localRotation = Quaternion.identity;
 
+            ParticleSystem[] particleSystems = visualInstance.GetComponentsInChildren<ParticleSystem>(true);
+
+            foreach (ParticleSystem particleSystem in particleSystems)
+            {
+                particleSystem.Play(true);
+            }
+
             Collider[] colliders = visualInstance.GetComponentsInChildren<Collider>();
 
             foreach (Collider collider in colliders)

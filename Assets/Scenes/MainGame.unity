@@ -1121,7 +1121,7 @@ MonoBehaviour:
   worldOrigin: {x: 0, y: 0, z: 0}
   earthCubePrefab: {fileID: 1018983067441114, guid: 8f1516f12ec66484ca62b9f41e10c35b, type: 3}
   monsterPrefab: {fileID: 0}
-  potionPrefab: {fileID: 0}
+  potionPrefab: {fileID: 9107589711896987939, guid: 3d2b5a0866e844cf589e1a7ccfdfd82a, type: 3}
   diamondPrefab: {fileID: 0}
   earthDestroyParticleEffectPrefab: {fileID: 0}
   earthDestroyEffectFallbackLifetime: 4
