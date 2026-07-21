@@ -1122,7 +1122,7 @@ MonoBehaviour:
   earthCubePrefab: {fileID: 1018983067441114, guid: 8f1516f12ec66484ca62b9f41e10c35b, type: 3}
   monsterPrefab: {fileID: 0}
   potionPrefab: {fileID: 9107589711896987939, guid: 3d2b5a0866e844cf589e1a7ccfdfd82a, type: 3}
-  diamondPrefab: {fileID: 0}
+  diamondPrefab: {fileID: 2154972310632589500, guid: 2acc8f2c794674207b11b221a1bb256e, type: 3}
   earthDestroyParticleEffectPrefab: {fileID: 0}
   earthDestroyEffectFallbackLifetime: 4
   monsterChancePercent: 2
@@ -1131,7 +1131,7 @@ MonoBehaviour:
   maximumDestroyDistance: 5
   pickupDistance: 2
   pickupMagnetDistance: 3
-  pickupMagnetMoveSpeed: 11
+  pickupMagnetMoveSpeed: 3
   monsterMoveSpeed: 2
   monsterAttackDistance: 1.25
   monsterAttackInterval: 1
