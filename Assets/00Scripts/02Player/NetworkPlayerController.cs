@@ -8,6 +8,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
 {
     private const float NameTagVerticalOffset = 0.35f;
     private const float NameTagFontSize = 4f;
+    private const float MaximumMoveStepDistance = 0.2f;
     private static Camera cachedViewerCamera;
 
     [Header("Movement")]
@@ -69,6 +70,8 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
             cameraPitch = NormalizeAngle(localPlayerCamera.transform.localEulerAngles.x);
             cachedViewerCamera = localPlayerCamera;
         }
+
+        characterController.detectCollisions = true;
 
         Cursor.lockState = CursorLockMode.Locked;
         Cursor.visible = false;
@@ -157,7 +160,21 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
             horizontalMovement * movementSpeed +
             UnityEngine.Vector3.up * verticalVelocity;
 
-        characterController.Move(finalMovement * Time.deltaTime);
+        Vector3 frameDisplacement = finalMovement * Time.deltaTime;
+        float displacementMagnitude = frameDisplacement.magnitude;
+
+        if (displacementMagnitude <= Mathf.Epsilon)
+        {
+            return;
+        }
+
+        int stepCount = Mathf.Max(1, Mathf.CeilToInt(displacementMagnitude / MaximumMoveStepDistance));
+        Vector3 stepDisplacement = frameDisplacement / stepCount;
+
+        for (int stepIndex = 0; stepIndex < stepCount; stepIndex++)
+        {
+            characterController.Move(stepDisplacement);
+        }
     }
 
     private void DisableLocalComponents()

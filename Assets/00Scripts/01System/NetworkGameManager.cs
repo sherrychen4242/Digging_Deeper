@@ -60,14 +60,10 @@ public sealed class NetworkGameManager : MonoBehaviourPunCallbacks
             return;
         }
 
-        int spawnIndex =
-            (PhotonNetwork.LocalPlayer.ActorNumber - 1) %
-            spawnPoints.Length;
+        int spawnIndex = GetRandomizedSpawnIndex();
 
         Transform selectedSpawnPoint = spawnPoints[spawnIndex];
-        Vector3 spawnPosition = proceduralWorld != null
-            ? proceduralWorld.GetSafeSpawnPosition(selectedSpawnPoint.position)
-            : selectedSpawnPoint.position;
+        Vector3 spawnPosition = selectedSpawnPoint.position;
 
         localPlayer = PhotonNetwork.Instantiate(
             playerPrefabName,
@@ -78,6 +74,32 @@ public sealed class NetworkGameManager : MonoBehaviourPunCallbacks
         Debug.Log(
             $"Spawned local player at spawn point {spawnIndex + 1}.");
     }
+
+    private int GetRandomizedSpawnIndex()
+    {
+        unchecked
+        {
+            int roomHash = PhotonNetwork.CurrentRoom != null &&
+                !string.IsNullOrEmpty(PhotonNetwork.CurrentRoom.Name)
+                ? PhotonNetwork.CurrentRoom.Name.GetHashCode()
+                : 0;
+
+            int actorNumber = PhotonNetwork.LocalPlayer != null
+                ? PhotonNetwork.LocalPlayer.ActorNumber
+                : 1;
+
+            int hash = roomHash ^ (actorNumber * 73856093) ^ worldSeedFallback;
+
+            if (hash < 0)
+            {
+                hash = -hash;
+            }
+
+            return hash % spawnPoints.Length;
+        }
+    }
+
+    private const int worldSeedFallback = 19349663;
 
     private IEnumerator GenerateWorldAndSpawnPlayer()
     {
@@ -96,10 +118,29 @@ public sealed class NetworkGameManager : MonoBehaviourPunCallbacks
             yield return null;
         }
 
+        EnsureMasterPanelDoesNotPauseOnSpawn();
+
         if (proceduralWorld != null)
         {
             SpawnLocalPlayer();
         }
+    }
+
+    private static void EnsureMasterPanelDoesNotPauseOnSpawn()
+    {
+        if (!PhotonNetwork.IsMasterClient)
+        {
+            return;
+        }
+
+        QuestionMasterPanel masterPanel = FindFirstObjectByType<QuestionMasterPanel>();
+
+        if (masterPanel != null)
+        {
+            masterPanel.CloseMenu();
+        }
+
+        Time.timeScale = 1f;
     }
 
     private void EnsureQuestionRoundManager()

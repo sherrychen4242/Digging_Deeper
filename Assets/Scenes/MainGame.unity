@@ -1118,7 +1118,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::ProceduralVoxelWorld
   worldSize: 20
   chunkSize: 10
-  worldOrigin: {x: 0, y: 0, z: 0}
+  worldOrigin: {x: -10, y: -21, z: -10}
   earthCubePrefab: {fileID: 1018983067441114, guid: 8f1516f12ec66484ca62b9f41e10c35b, type: 3}
   monsterPrefab: {fileID: 0}
   potionPrefab: {fileID: 9107589711896987939, guid: 3d2b5a0866e844cf589e1a7ccfdfd82a, type: 3}
@@ -1131,7 +1131,8 @@ MonoBehaviour:
   maximumDestroyDistance: 5
   pickupDistance: 2
   pickupMagnetDistance: 3
-  pickupMagnetMoveSpeed: 3
+  pickupMagnetMoveSpeed: 0.5
+  spawnHeightAboveGround: 2.5
   monsterMoveSpeed: 2
   monsterAttackDistance: 1.25
   monsterAttackInterval: 1
@@ -1540,7 +1541,7 @@ Transform:
   m_GameObject: {fileID: 572402217}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 3, y: 1, z: -3}
+  m_LocalPosition: {x: 3, y: 2, z: -3}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -6554,7 +6555,7 @@ Transform:
   m_GameObject: {fileID: 1733907059}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 3, y: 1, z: 3}
+  m_LocalPosition: {x: 3, y: 2, z: 3}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -7098,7 +7099,7 @@ Transform:
   m_GameObject: {fileID: 1918817283}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -3, y: 1, z: -3}
+  m_LocalPosition: {x: -3, y: 2, z: -3}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -8134,7 +8135,7 @@ Transform:
   m_GameObject: {fileID: 2125655352}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -3, y: 1, z: 3}
+  m_LocalPosition: {x: -3, y: 2, z: 3}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []

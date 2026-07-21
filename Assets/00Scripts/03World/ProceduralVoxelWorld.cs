@@ -63,6 +63,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     [SerializeField] private float pickupDistance = 2f;
     [SerializeField] private float pickupMagnetDistance = 3f;
     [SerializeField] private float pickupMagnetMoveSpeed = 11f;
+    [SerializeField] private float spawnHeightAboveGround = 2.5f;
 
     [Header("Monster")]
     [SerializeField] private float monsterMoveSpeed = 2f;
@@ -207,8 +208,30 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     {
         Vector3 localPosition = transform.InverseTransformPoint(suggestedPosition);
         localPosition.x = Mathf.Clamp(localPosition.x, 0.5f, worldSize - 0.5f);
-        localPosition.y = worldSize + 1.1f;
         localPosition.z = Mathf.Clamp(localPosition.z, 0.5f, worldSize - 0.5f);
+
+        Physics.SyncTransforms();
+
+        // Spawn above the targeted column and raycast down to find the topmost earth voxel.
+        Vector3 rayOrigin = transform.TransformPoint(
+            new Vector3(localPosition.x, worldSize + 4f, localPosition.z));
+
+        if (Physics.Raycast(
+            rayOrigin,
+            Vector3.down,
+            out RaycastHit hit,
+            worldSize + 16f,
+            ~0,
+            QueryTriggerInteraction.Ignore) &&
+            hit.collider != null &&
+            hit.collider.GetComponentInParent<EarthVoxel>() != null)
+        {
+            return hit.point + (Vector3.up * spawnHeightAboveGround);
+        }
+
+        // Fallback when no voxel is hit: stay close to the expected surface
+        // so the controller does not tunnel through colliders after a long fall.
+        localPosition.y = (worldSize - 0.5f) + spawnHeightAboveGround;
         return transform.TransformPoint(localPosition);
     }
 

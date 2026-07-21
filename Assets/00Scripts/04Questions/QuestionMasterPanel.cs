@@ -4,6 +4,8 @@ using Photon.Pun;
 using Photon.Realtime;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
 
 public sealed class QuestionMasterPanel : MonoBehaviour
 {
@@ -51,11 +53,13 @@ public sealed class QuestionMasterPanel : MonoBehaviour
         }
 
         TryBindEvents();
+        HandleMasterShortcut();
         RefreshCurrentQuestionPreview();
     }
 
     private void OnDestroy()
     {
+        ResumeMasterGameplay();
         UnbindEvents();
     }
 
@@ -64,7 +68,7 @@ public sealed class QuestionMasterPanel : MonoBehaviour
         if (PhotonNetwork.IsMasterClient && masterControlRoot != null)
         {
             masterControlRoot.SetActive(true);
-            UpdateCursorState();
+            ApplyMasterMenuState();
         }
     }
 
@@ -73,7 +77,7 @@ public sealed class QuestionMasterPanel : MonoBehaviour
         if (masterControlRoot != null)
         {
             masterControlRoot.SetActive(false);
-            UpdateCursorState();
+            ApplyMasterMenuState();
         }
     }
 
@@ -85,7 +89,7 @@ public sealed class QuestionMasterPanel : MonoBehaviour
         }
 
         masterControlRoot.SetActive(!masterControlRoot.activeSelf);
-        UpdateCursorState();
+        ApplyMasterMenuState();
     }
 
     public void SelectQuestion(int questionIndex)
@@ -150,7 +154,7 @@ public sealed class QuestionMasterPanel : MonoBehaviour
 
         if (hasRecordedAuthority && wasMasterClient == isMasterClient)
         {
-            UpdateCursorState();
+            ApplyMasterMenuState();
             return;
         }
 
@@ -159,10 +163,40 @@ public sealed class QuestionMasterPanel : MonoBehaviour
 
         if (masterControlRoot != null)
         {
-            masterControlRoot.SetActive(isMasterClient);
+            // Keep the setup panel closed by default when entering gameplay.
+            // This avoids freezing time during initial spawn/setup for host.
+            masterControlRoot.SetActive(false);
         }
 
-        UpdateCursorState();
+        ApplyMasterMenuState();
+    }
+
+    private void HandleMasterShortcut()
+    {
+        if (!Input.GetKeyDown(KeyCode.Q) || IsTypingIntoInputField())
+        {
+            return;
+        }
+
+        ToggleMenu();
+    }
+
+    private static bool IsTypingIntoInputField()
+    {
+        if (EventSystem.current == null)
+        {
+            return false;
+        }
+
+        GameObject focusedObject = EventSystem.current.currentSelectedGameObject;
+
+        if (focusedObject == null)
+        {
+            return false;
+        }
+
+        return focusedObject.GetComponent<TMP_InputField>() != null ||
+            focusedObject.GetComponent<InputField>() != null;
     }
 
     private void ResolveHostToggleReference()
@@ -188,6 +222,12 @@ public sealed class QuestionMasterPanel : MonoBehaviour
         }
     }
 
+    private void ApplyMasterMenuState()
+    {
+        UpdateCursorState();
+        UpdateMasterPauseState();
+    }
+
     private void UpdateCursorState()
     {
         bool shouldShowCursor =
@@ -205,6 +245,27 @@ public sealed class QuestionMasterPanel : MonoBehaviour
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
         }
+    }
+
+    private void UpdateMasterPauseState()
+    {
+        if (!PhotonNetwork.IsMasterClient)
+        {
+            return;
+        }
+
+        bool shouldPause = masterControlRoot != null && masterControlRoot.activeSelf;
+        Time.timeScale = shouldPause ? 0f : 1f;
+    }
+
+    private static void ResumeMasterGameplay()
+    {
+        if (!PhotonNetwork.IsMasterClient)
+        {
+            return;
+        }
+
+        Time.timeScale = 1f;
     }
 
     private void TryBindEvents()
