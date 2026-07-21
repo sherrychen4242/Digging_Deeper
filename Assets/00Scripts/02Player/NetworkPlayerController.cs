@@ -21,6 +21,9 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
     [SerializeField] private float jumpHeight = 3f;
     [SerializeField] private int maximumJumpCount = 3;
 
+    [Header("Respawning")]
+    [SerializeField] private float fallRespawnY = -20f;
+
     [Header("Local Components")]
     [SerializeField] private Camera localPlayerCamera;
 
@@ -88,6 +91,18 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         if (playerStats != null && !playerStats.IsAlive)
         {
             return;
+        }
+
+        if (playerStats != null && transform.position.y < fallRespawnY)
+        {
+            playerStats.RequestFallRespawn();
+            return;
+        }
+
+        if (playerStats != null &&
+            (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1)))
+        {
+            playerStats.RequestUsePotion();
         }
 
         RotatePlayer();
@@ -175,6 +190,22 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         {
             characterController.Move(stepDisplacement);
         }
+    }
+
+    public void RespawnAt(Vector3 position)
+    {
+        if (characterController == null)
+        {
+            transform.position = position;
+            return;
+        }
+
+        bool wasEnabled = characterController.enabled;
+        characterController.enabled = false;
+        transform.position = position;
+        verticalVelocity = 0f;
+        jumpsUsed = 0;
+        characterController.enabled = wasEnabled;
     }
 
     private void DisableLocalComponents()

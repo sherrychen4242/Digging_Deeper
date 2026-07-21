@@ -33,6 +33,12 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
     [SerializeField] private TMP_Text roomStatusText;
     [SerializeField] private Button startGameButton;
 
+    [Header("Statistics UI")]
+    [SerializeField] private LocalStatisticsOverlay statisticsOverlay;
+
+    [Header("Developer Shortcuts")]
+    [SerializeField] private bool enableResetSavedProgressShortcut;
+
     private const string GameVersion = "0.1";
     private const byte MaximumPlayers = 60;
 
@@ -52,6 +58,7 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         // When the Master Client loads a scene through PhotonNetwork.LoadLevel,
         // every other player in the room will load the same scene.
         PhotonNetwork.AutomaticallySyncScene = true;
+        Time.timeScale = 1f;
         QuestionBankService.EnsureInstance();
         SetMenuCursorState();
     }
@@ -80,6 +87,18 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
 
         connectionStatusText.text = "Connecting to Photon...";
         PhotonNetwork.ConnectUsingSettings();
+    }
+
+    private void Update()
+    {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        if (enableResetSavedProgressShortcut && Input.GetKeyDown(KeyCode.R))
+        {
+            LocalPlayerProgress.Reset();
+            statisticsOverlay?.RefreshStatistics();
+            Debug.Log("Reset locally saved player progress.", this);
+        }
+#endif
     }
 
     public override void OnConnectedToMaster()
@@ -235,6 +254,19 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
 
         roomStatusText.text = "Leaving room...";
         PhotonNetwork.LeaveRoom();
+    }
+
+    public void ShowStatistics()
+    {
+        if (statisticsOverlay == null)
+        {
+            Debug.LogWarning(
+                "Assign a LocalStatisticsOverlay to NetworkLauncher before opening statistics.",
+                this);
+            return;
+        }
+
+        statisticsOverlay.ShowStatistics();
     }
 
     public override void OnJoinedRoom()

@@ -40,6 +40,11 @@ MonoBehaviour:
   - Fire
   - RespawnSpaceship
   - ApplyAuthoritativeStats
+  - ApplyRespawn
+  - RequestFallRespawnOnMaster
+  - RequestUsePotionOnMaster
+  - SubmitInitialInventoryOnMaster
+  - RequestResetPersistentInventoryOnMaster
   DisableAutoOpenWizard: 1
   ShowSettings: 1
   DevRegionSetOnce: 0

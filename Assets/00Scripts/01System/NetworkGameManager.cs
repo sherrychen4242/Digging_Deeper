@@ -5,6 +5,8 @@ using UnityEngine.SceneManagement;
 
 public sealed class NetworkGameManager : MonoBehaviourPunCallbacks
 {
+    public static NetworkGameManager Instance { get; private set; }
+
     [Header("Player Spawning")]
     [SerializeField] private string playerPrefabName = "NetworkPlayer";
     [SerializeField] private Transform[] spawnPoints;
@@ -12,6 +14,19 @@ public sealed class NetworkGameManager : MonoBehaviourPunCallbacks
     private GameObject localPlayer;
     private ProceduralVoxelWorld proceduralWorld;
     private QuestionRoundManager questionRoundManager;
+
+    private void Awake()
+    {
+        Instance = this;
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance == this)
+        {
+            Instance = null;
+        }
+    }
 
     private void Start()
     {
@@ -44,6 +59,31 @@ public sealed class NetworkGameManager : MonoBehaviourPunCallbacks
     public override void OnLeftRoom()
     {
         SceneManager.LoadScene("MainMenu");
+    }
+
+    public Vector3 GetRandomRespawnPosition(Vector3 fallbackPosition)
+    {
+        if (spawnPoints != null && spawnPoints.Length > 0)
+        {
+            int firstIndex = Random.Range(0, spawnPoints.Length);
+
+            for (int offset = 0; offset < spawnPoints.Length; offset++)
+            {
+                Transform spawnPoint = spawnPoints[(firstIndex + offset) % spawnPoints.Length];
+
+                if (spawnPoint != null)
+                {
+                    return spawnPoint.position;
+                }
+            }
+        }
+
+        if (proceduralWorld != null)
+        {
+            return proceduralWorld.GetSafeSpawnPosition(fallbackPosition);
+        }
+
+        return fallbackPosition + (Vector3.up * 2f);
     }
 
     private void SpawnLocalPlayer()
