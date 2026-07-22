@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Text;
 using TMPro;
 using UnityEngine;
-using UnityEngine.UI;
 
 public readonly struct MatchResultEntry
 {
@@ -52,25 +51,29 @@ public sealed class MatchSummaryOverlay : MonoBehaviour
         MonstersDestroyed
     }
 
-    private TextMeshProUGUI titleText;
-    private TextMeshProUGUI summaryText;
-    private RectTransform summaryContent;
-    private ScrollRect scrollRect;
+    public static MatchSummaryOverlay Instance { get; private set; }
+
+    [Header("Panel")]
+    [SerializeField] private GameObject summaryPanel;
+
+    [Header("Summary Text")]
+    [SerializeField] private TMP_Text winnerText;
+    [SerializeField] private TMP_Text diamondsFoundRankingText;
+    [SerializeField] private TMP_Text cubesDestroyedRankingText;
+    [SerializeField] private TMP_Text monstersDestroyedRankingText;
+
     private bool isShowing;
 
     public static void Show(MatchSummaryData summary)
     {
-        MatchSummaryOverlay overlay = FindFirstObjectByType<MatchSummaryOverlay>();
+        MatchSummaryOverlay overlay = Instance ?? FindFirstObjectByType<MatchSummaryOverlay>();
 
         if (overlay == null)
         {
-            GameObject overlayObject = new GameObject(
-                "MatchSummaryOverlay",
-                typeof(RectTransform),
-                typeof(Canvas),
-                typeof(CanvasScaler),
-                typeof(GraphicRaycaster));
-            overlay = overlayObject.AddComponent<MatchSummaryOverlay>();
+            Debug.LogError(
+                "MatchSummaryOverlay is missing. Add it to an active MainGame UI controller " +
+                "and assign its panel and ranking text references.");
+            return;
         }
 
         overlay.ShowInternal(summary);
@@ -78,22 +81,23 @@ public sealed class MatchSummaryOverlay : MonoBehaviour
 
     private void Awake()
     {
-        Canvas canvas = GetComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 1000;
+        if (Instance != null && Instance != this)
+        {
+            Destroy(this);
+            return;
+        }
 
-        CanvasScaler scaler = GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
-        scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
-        scaler.matchWidthOrHeight = 0.5f;
-
-        BuildInterface();
-        gameObject.SetActive(false);
+        Instance = this;
+        HideSummary();
     }
 
     private void OnDestroy()
     {
+        if (Instance == this)
+        {
+            Instance = null;
+        }
+
         if (isShowing)
         {
             Time.timeScale = 1f;
@@ -102,128 +106,58 @@ public sealed class MatchSummaryOverlay : MonoBehaviour
 
     private void ShowInternal(MatchSummaryData summary)
     {
-        gameObject.SetActive(true);
+        if (summaryPanel == null)
+        {
+            Debug.LogError(
+                "MatchSummaryOverlay requires a Summary Panel reference.",
+                this);
+            return;
+        }
+
+        SetText(winnerText, $"{summary.WinnerName} found the magic orb");
+        SetText(
+            diamondsFoundRankingText,
+            BuildRankingText("Diamonds Found", summary.Players, RankingMetric.DiamondsFound));
+        SetText(
+            cubesDestroyedRankingText,
+            BuildRankingText("Cubes Destroyed", summary.Players, RankingMetric.CubesDestroyed));
+        SetText(
+            monstersDestroyedRankingText,
+            BuildRankingText("Monsters Defeated", summary.Players, RankingMetric.MonstersDestroyed));
+
+        summaryPanel.SetActive(true);
+        summaryPanel.transform.SetAsLastSibling();
         isShowing = true;
         Time.timeScale = 0f;
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
-
-        titleText.text = $"{summary.WinnerName} found the magic orb";
-        summaryText.text = BuildSummaryText(summary);
-        Canvas.ForceUpdateCanvases();
-        summaryText.ForceMeshUpdate();
-        summaryContent.sizeDelta = new Vector2(
-            -24f,
-            Mathf.Max(120f, summaryText.preferredHeight + 24f));
-        scrollRect.verticalNormalizedPosition = 1f;
     }
 
-    private void BuildInterface()
+    private void HideSummary()
     {
-        RectTransform canvasTransform = GetComponent<RectTransform>();
-        Stretch(canvasTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+        if (summaryPanel != null)
+        {
+            summaryPanel.SetActive(false);
+        }
 
-        RectTransform backdrop = CreateRectTransform("Backdrop", transform);
-        Stretch(backdrop, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-        Image backdropImage = backdrop.gameObject.AddComponent<Image>();
-        backdropImage.color = new Color(0.015f, 0.025f, 0.055f, 0.96f);
-
-        RectTransform panel = CreateRectTransform("SummaryPanel", transform);
-        panel.anchorMin = new Vector2(0.5f, 0.5f);
-        panel.anchorMax = new Vector2(0.5f, 0.5f);
-        panel.pivot = new Vector2(0.5f, 0.5f);
-        panel.anchoredPosition = Vector2.zero;
-        panel.sizeDelta = new Vector2(1180f, 820f);
-        Image panelImage = panel.gameObject.AddComponent<Image>();
-        panelImage.color = new Color(0.055f, 0.09f, 0.16f, 0.99f);
-
-        RectTransform title = CreateRectTransform("Title", panel);
-        title.anchorMin = new Vector2(0f, 1f);
-        title.anchorMax = new Vector2(1f, 1f);
-        title.pivot = new Vector2(0.5f, 1f);
-        title.anchoredPosition = new Vector2(0f, -38f);
-        title.sizeDelta = new Vector2(-80f, 90f);
-        titleText = CreateText(title, 48f, TextAlignmentOptions.Center, new Color(1f, 0.82f, 0.2f));
-        titleText.fontStyle = FontStyles.Bold;
-
-        RectTransform viewport = CreateRectTransform("SummaryViewport", panel);
-        Stretch(
-            viewport,
-            Vector2.zero,
-            Vector2.one,
-            new Vector2(56f, 52f),
-            new Vector2(-56f, -142f));
-        Image viewportImage = viewport.gameObject.AddComponent<Image>();
-        viewportImage.color = new Color(0f, 0f, 0f, 0.01f);
-        viewport.gameObject.AddComponent<RectMask2D>();
-        scrollRect = viewport.gameObject.AddComponent<ScrollRect>();
-        scrollRect.horizontal = false;
-        scrollRect.vertical = true;
-        scrollRect.movementType = ScrollRect.MovementType.Clamped;
-        scrollRect.scrollSensitivity = 32f;
-
-        summaryContent = CreateRectTransform("SummaryContent", viewport);
-        summaryContent.anchorMin = new Vector2(0f, 1f);
-        summaryContent.anchorMax = new Vector2(1f, 1f);
-        summaryContent.pivot = new Vector2(0.5f, 1f);
-        summaryContent.anchoredPosition = Vector2.zero;
-        summaryContent.sizeDelta = new Vector2(-24f, 120f);
-
-        RectTransform textTransform = CreateRectTransform("SummaryText", summaryContent);
-        Stretch(textTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-        summaryText = CreateText(textTransform, 30f, TextAlignmentOptions.TopLeft, Color.white);
-        summaryText.textWrappingMode = TextWrappingModes.Normal;
-        summaryText.overflowMode = TextOverflowModes.Overflow;
-        summaryText.enableAutoSizing = false;
-
-        scrollRect.viewport = viewport;
-        scrollRect.content = summaryContent;
+        isShowing = false;
     }
 
-    private static RectTransform CreateRectTransform(string name, Transform parent)
+    private static void SetText(TMP_Text text, string value)
     {
-        GameObject gameObject = new GameObject(name, typeof(RectTransform));
-        RectTransform rectTransform = gameObject.GetComponent<RectTransform>();
-        rectTransform.SetParent(parent, false);
-        return rectTransform;
+        if (text != null)
+        {
+            text.text = value;
+        }
     }
 
-    private static TextMeshProUGUI CreateText(
-        RectTransform rectTransform,
-        float fontSize,
-        TextAlignmentOptions alignment,
-        Color color)
-    {
-        TextMeshProUGUI text = rectTransform.gameObject.AddComponent<TextMeshProUGUI>();
-        text.font = TMP_Settings.defaultFontAsset;
-        text.fontSize = fontSize;
-        text.alignment = alignment;
-        text.color = color;
-        text.raycastTarget = false;
-        return text;
-    }
-
-    private static void Stretch(
-        RectTransform rectTransform,
-        Vector2 anchorMin,
-        Vector2 anchorMax,
-        Vector2 offsetMin,
-        Vector2 offsetMax)
-    {
-        rectTransform.anchorMin = anchorMin;
-        rectTransform.anchorMax = anchorMax;
-        rectTransform.offsetMin = offsetMin;
-        rectTransform.offsetMax = offsetMax;
-    }
-
-    private static string BuildSummaryText(MatchSummaryData summary)
+    private static string BuildRankingText(
+        string heading,
+        MatchResultEntry[] entries,
+        RankingMetric metric)
     {
         StringBuilder builder = new StringBuilder();
-        AppendRanking(builder, "Diamonds Found", summary.Players, RankingMetric.DiamondsFound);
-        builder.AppendLine();
-        AppendRanking(builder, "Cubes Destroyed", summary.Players, RankingMetric.CubesDestroyed);
-        builder.AppendLine();
-        AppendRanking(builder, "Monsters Defeated", summary.Players, RankingMetric.MonstersDestroyed);
+        AppendRanking(builder, heading, entries, metric);
         return builder.ToString();
     }
 
