@@ -34,6 +34,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
     private float verticalVelocity;
     private int jumpsUsed;
     private float cameraPitch;
+    private float gardenMovementSpeedMultiplier = 1f;
     private Transform nameTagTransform;
     private TextMeshPro nameTagText;
 
@@ -172,7 +173,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         verticalVelocity += gravity * Time.deltaTime;
 
         UnityEngine.Vector3 finalMovement =
-            horizontalMovement * movementSpeed +
+            horizontalMovement * (movementSpeed * gardenMovementSpeedMultiplier) +
             UnityEngine.Vector3.up * verticalVelocity;
 
         Vector3 frameDisplacement = finalMovement * Time.deltaTime;
@@ -206,6 +207,11 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         verticalVelocity = 0f;
         jumpsUsed = 0;
         characterController.enabled = wasEnabled;
+    }
+
+    public void SetGardenMovementSpeedMultiplier(float multiplier)
+    {
+        gardenMovementSpeedMultiplier = Mathf.Max(0f, multiplier);
     }
 
     private void DisableLocalComponents()

@@ -14,6 +14,7 @@ public sealed class VoxelInteractor : MonoBehaviourPun
     private VoxelSelectionOutline selectionOutline;
     private Vector3Int targetedVoxel;
     private bool hasTarget;
+    private float gardenTargetDistanceMultiplier = 1f;
 
     private void Awake()
     {
@@ -53,7 +54,7 @@ public sealed class VoxelInteractor : MonoBehaviourPun
         bool hitVoxel = Physics.Raycast(
             ray,
             out RaycastHit hit,
-            maximumTargetDistance,
+            maximumTargetDistance * gardenTargetDistanceMultiplier,
             targetLayers,
             QueryTriggerInteraction.Ignore) &&
             world.TryGetVoxelFromHit(hit, out voxelPosition);
@@ -73,6 +74,11 @@ public sealed class VoxelInteractor : MonoBehaviourPun
         }
 
         world.RequestDestroyVoxel(targetedVoxel);
+    }
+
+    public void SetGardenTargetDistanceMultiplier(float multiplier)
+    {
+        gardenTargetDistanceMultiplier = Mathf.Max(0f, multiplier);
     }
 
     private void SetTarget(bool canTarget, Vector3Int voxelPosition, Vector3 highlightPosition, ProceduralVoxelWorld world)

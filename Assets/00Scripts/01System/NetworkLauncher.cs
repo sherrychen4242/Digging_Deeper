@@ -3,6 +3,8 @@ using Photon.Pun;
 using Photon.Realtime;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
@@ -36,11 +38,26 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
     [Header("Statistics UI")]
     [SerializeField] private LocalStatisticsOverlay statisticsOverlay;
 
+    [Header("Garden UI")]
+    [SerializeField] private string gardenSceneName = "Garden";
+    [SerializeField] private GardenCropCatalog gardenCropCatalog;
+    [SerializeField] private Button gardenButton;
+    [SerializeField] private Transform cropLoadoutButtonContainer;
+    [SerializeField] private Button cropLoadoutButtonPrefab;
+    [SerializeField] private TMP_Text cropLoadoutStatusText;
+
     [Header("Developer Shortcuts")]
     [SerializeField] private bool enableResetSavedProgressShortcut;
 
     private const string GameVersion = "0.1";
     private const byte MaximumPlayers = 60;
+
+    private readonly System.Collections.Generic.List<GameObject> generatedGardenLoadoutButtons =
+        new System.Collections.Generic.List<GameObject>();
+
+    private GameObject generatedGardenUiRoot;
+    private bool gardenUiBound;
+    private bool openingGardenAfterLeavingRoom;
 
     public override void OnEnable()
     {
@@ -60,6 +77,9 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         PhotonNetwork.AutomaticallySyncScene = true;
         Time.timeScale = 1f;
         QuestionBankService.EnsureInstance();
+        GardenCropCatalogResolver.RegisterCatalog(gardenCropCatalog);
+        EnsureGardenUi();
+        BindGardenUi();
         SetMenuCursorState();
     }
 
@@ -70,6 +90,7 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         SetLobbyButtonsInteractable(false);
         SetQuestionWorkbookPanelVisible(false);
         RefreshQuestionWorkbookStatus();
+        RefreshGardenLoadoutUi();
 
         PhotonNetwork.GameVersion = GameVersion;
 
@@ -206,6 +227,57 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         PhotonNetwork.LoadLevel("MainGame");
     }
 
+    public void OpenGarden()
+    {
+        GardenCropCatalogResolver.RegisterCatalog(gardenCropCatalog);
+
+        if (!Application.CanStreamedLevelBeLoaded(gardenSceneName))
+        {
+            SetGardenLoadoutStatus(
+                $"Add {gardenSceneName} to Build Settings before opening the garden.");
+            return;
+        }
+
+        if (PhotonNetwork.InRoom)
+        {
+            openingGardenAfterLeavingRoom = true;
+
+            if (roomStatusText != null)
+            {
+                roomStatusText.text = "Leaving room to open the garden...";
+            }
+
+            PhotonNetwork.LeaveRoom();
+            return;
+        }
+
+        SceneManager.LoadScene(gardenSceneName);
+    }
+
+    public void PrepareCropForNextSession(string cropId)
+    {
+        GardenCropDefinition crop = GardenCropCatalogResolver.FindCrop(gardenCropCatalog, cropId);
+
+        if (crop == null)
+        {
+            SetGardenLoadoutStatus("That crop is not available in the current catalog.");
+            return;
+        }
+
+        if (GardenPlayerProgress.TryPrepareCropForNextSession(crop.CropId))
+        {
+            SetGardenLoadoutStatus(
+                $"{crop.DisplayName} will be consumed when your next game session begins.");
+        }
+        else
+        {
+            SetGardenLoadoutStatus(
+                $"You need an unprepared harvested {crop.DisplayName} to use it next session.");
+        }
+
+        RefreshGardenLoadoutUi();
+    }
+
     public void BrowseForQuestionWorkbook()
     {
         if (!CanManageQuestionWorkbook())
@@ -278,6 +350,14 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
     public override void OnLeftRoom()
     {
         Debug.Log("Left the Photon room.");
+
+        if (openingGardenAfterLeavingRoom)
+        {
+            openingGardenAfterLeavingRoom = false;
+            SceneManager.LoadScene(gardenSceneName);
+            return;
+        }
+
         ShowLobbyPanel();
     }
 
@@ -452,6 +532,297 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
     {
         createRoomButton.interactable = interactable;
         joinRoomButton.interactable = interactable;
+    }
+
+    private void EnsureGardenUi()
+    {
+        if (gardenButton != null && cropLoadoutButtonContainer != null &&
+            cropLoadoutStatusText != null)
+        {
+            return;
+        }
+
+        Transform canvasTransform = GetOrCreateGardenCanvas();
+
+        if (generatedGardenUiRoot == null)
+        {
+            RectTransform root = CreateUiContainer(
+                "Garden Runtime Menu",
+                canvasTransform,
+                new Vector2(-18f, 18f),
+                new Vector2(340f, 330f),
+                new Vector2(1f, 0f));
+            generatedGardenUiRoot = root.gameObject;
+            Image rootImage = generatedGardenUiRoot.AddComponent<Image>();
+            rootImage.color = new Color(0.04f, 0.13f, 0.10f, 0.92f);
+
+            if (gardenButton == null)
+            {
+                gardenButton = CreateUiButton(
+                    "Open Garden Button",
+                    root,
+                    "Garden",
+                    new Vector2(14f, -14f),
+                    new Vector2(312f, 40f));
+            }
+
+            if (cropLoadoutStatusText == null)
+            {
+                cropLoadoutStatusText = CreateUiText(
+                    "Garden Loadout Status",
+                    root,
+                    new Vector2(14f, -62f),
+                    new Vector2(312f, 74f),
+                    17f,
+                    TextAlignmentOptions.TopLeft);
+            }
+
+            CreateUiText(
+                "Garden Crop Loadout Title",
+                root,
+                new Vector2(14f, -142f),
+                new Vector2(312f, 26f),
+                19f,
+                TextAlignmentOptions.Left).text = "Session Crops";
+
+            if (cropLoadoutButtonContainer == null)
+            {
+                cropLoadoutButtonContainer = CreateUiContainer(
+                    "Garden Loadout Buttons",
+                    root,
+                    new Vector2(14f, -170f),
+                    new Vector2(312f, 138f),
+                    new Vector2(0f, 1f));
+            }
+        }
+    }
+
+    private void BindGardenUi()
+    {
+        if (gardenUiBound || gardenButton == null)
+        {
+            return;
+        }
+
+        gardenButton.onClick.AddListener(OpenGarden);
+        gardenUiBound = true;
+    }
+
+    private void RefreshGardenLoadoutUi()
+    {
+        if (cropLoadoutButtonContainer == null)
+        {
+            return;
+        }
+
+        foreach (GameObject generatedButton in generatedGardenLoadoutButtons)
+        {
+            if (generatedButton != null)
+            {
+                Destroy(generatedButton);
+            }
+        }
+
+        generatedGardenLoadoutButtons.Clear();
+        GardenCropCatalogResolver.RegisterCatalog(gardenCropCatalog);
+        System.Collections.Generic.IReadOnlyList<string> preparedCrops =
+            GardenPlayerProgress.GetPreparedCropIds();
+        int buttonIndex = 0;
+
+        foreach (GardenCropDefinition crop in GardenCropCatalogResolver.GetCrops(gardenCropCatalog))
+        {
+            if (crop == null || !crop.HasValidId)
+            {
+                continue;
+            }
+
+            int harvestedCount = GardenPlayerProgress.GetHarvestedCropCount(crop.CropId);
+            bool alreadyPrepared = ContainsCrop(preparedCrops, crop.CropId);
+            Button button = CreateLoadoutButton(
+                $"Use {crop.DisplayName} ({harvestedCount})",
+                buttonIndex);
+            string cropId = crop.CropId;
+            button.onClick.AddListener(() => PrepareCropForNextSession(cropId));
+            button.interactable = harvestedCount > 0 && !alreadyPrepared;
+            buttonIndex++;
+        }
+
+        string preparedText = preparedCrops.Count == 0
+            ? "Harvest a crop to prepare its session effect."
+            : $"Prepared: {string.Join(", ", preparedCrops)}";
+        SetGardenLoadoutStatus(preparedText);
+    }
+
+    private Button CreateLoadoutButton(string label, int index)
+    {
+        Button button = cropLoadoutButtonPrefab != null
+            ? Instantiate(cropLoadoutButtonPrefab, cropLoadoutButtonContainer)
+            : CreateUiButton(
+                "Generated Session Crop Button",
+                cropLoadoutButtonContainer,
+                label,
+                new Vector2(0f, -index * 38f),
+                new Vector2(312f, 32f));
+        TMP_Text buttonText = button.GetComponentInChildren<TMP_Text>(true);
+
+        if (buttonText != null)
+        {
+            buttonText.text = label;
+        }
+
+        RectTransform buttonRect = button.transform as RectTransform;
+
+        if (buttonRect != null && cropLoadoutButtonContainer.GetComponent<LayoutGroup>() == null)
+        {
+            buttonRect.anchorMin = new Vector2(0f, 1f);
+            buttonRect.anchorMax = new Vector2(0f, 1f);
+            buttonRect.pivot = new Vector2(0f, 1f);
+            buttonRect.anchoredPosition = new Vector2(0f, -index * 38f);
+            buttonRect.sizeDelta = new Vector2(312f, 32f);
+        }
+
+        generatedGardenLoadoutButtons.Add(button.gameObject);
+        return button;
+    }
+
+    private void SetGardenLoadoutStatus(string message)
+    {
+        if (cropLoadoutStatusText != null)
+        {
+            cropLoadoutStatusText.text = message;
+        }
+    }
+
+    private static bool ContainsCrop(
+        System.Collections.Generic.IReadOnlyList<string> cropIds,
+        string cropId)
+    {
+        foreach (string existingCropId in cropIds)
+        {
+            if (string.Equals(existingCropId, cropId, System.StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static Transform GetOrCreateGardenCanvas()
+    {
+        Canvas existingCanvas = FindFirstObjectByType<Canvas>();
+
+        if (FindFirstObjectByType<EventSystem>() == null)
+        {
+            new GameObject(
+                "Garden Menu EventSystem",
+                typeof(EventSystem),
+                typeof(StandaloneInputModule));
+        }
+
+        if (existingCanvas != null)
+        {
+            return existingCanvas.transform;
+        }
+
+        GameObject canvasObject = new GameObject(
+            "Garden Runtime Canvas",
+            typeof(Canvas),
+            typeof(CanvasScaler),
+            typeof(GraphicRaycaster));
+        Canvas canvas = canvasObject.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        CanvasScaler canvasScaler = canvasObject.GetComponent<CanvasScaler>();
+        canvasScaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        canvasScaler.referenceResolution = new Vector2(1920f, 1080f);
+
+        return canvas.transform;
+    }
+
+    private static RectTransform CreateUiContainer(
+        string objectName,
+        Transform parent,
+        Vector2 anchoredPosition,
+        Vector2 size,
+        Vector2 anchor)
+    {
+        GameObject containerObject = new GameObject(objectName, typeof(RectTransform));
+        RectTransform rectTransform = containerObject.GetComponent<RectTransform>();
+        rectTransform.SetParent(parent, false);
+        rectTransform.anchorMin = anchor;
+        rectTransform.anchorMax = anchor;
+        rectTransform.pivot = anchor;
+        rectTransform.anchoredPosition = anchoredPosition;
+        rectTransform.sizeDelta = size;
+        return rectTransform;
+    }
+
+    private static TMP_Text CreateUiText(
+        string objectName,
+        Transform parent,
+        Vector2 anchoredPosition,
+        Vector2 size,
+        float fontSize,
+        TextAlignmentOptions alignment)
+    {
+        GameObject textObject = new GameObject(objectName, typeof(RectTransform), typeof(TextMeshProUGUI));
+        RectTransform rectTransform = textObject.GetComponent<RectTransform>();
+        rectTransform.SetParent(parent, false);
+        rectTransform.anchorMin = new Vector2(0f, 1f);
+        rectTransform.anchorMax = new Vector2(0f, 1f);
+        rectTransform.pivot = new Vector2(0f, 1f);
+        rectTransform.anchoredPosition = anchoredPosition;
+        rectTransform.sizeDelta = size;
+
+        TextMeshProUGUI text = textObject.GetComponent<TextMeshProUGUI>();
+        text.font = TMP_Settings.defaultFontAsset;
+        text.fontSize = fontSize;
+        text.alignment = alignment;
+        text.color = Color.white;
+        text.textWrappingMode = TextWrappingModes.Normal;
+        text.raycastTarget = false;
+        return text;
+    }
+
+    private static Button CreateUiButton(
+        string objectName,
+        Transform parent,
+        string label,
+        Vector2 anchoredPosition,
+        Vector2 size)
+    {
+        GameObject buttonObject = new GameObject(
+            objectName,
+            typeof(RectTransform),
+            typeof(Image),
+            typeof(Button));
+        RectTransform buttonRect = buttonObject.GetComponent<RectTransform>();
+        buttonRect.SetParent(parent, false);
+        buttonRect.anchorMin = new Vector2(0f, 1f);
+        buttonRect.anchorMax = new Vector2(0f, 1f);
+        buttonRect.pivot = new Vector2(0f, 1f);
+        buttonRect.anchoredPosition = anchoredPosition;
+        buttonRect.sizeDelta = size;
+
+        Image image = buttonObject.GetComponent<Image>();
+        image.color = new Color(0.16f, 0.45f, 0.24f, 1f);
+        Button button = buttonObject.GetComponent<Button>();
+        button.targetGraphic = image;
+
+        TMP_Text buttonText = CreateUiText(
+            "Label",
+            buttonObject.transform,
+            Vector2.zero,
+            Vector2.zero,
+            17f,
+            TextAlignmentOptions.Center);
+        RectTransform textRect = buttonText.rectTransform;
+        textRect.anchorMin = Vector2.zero;
+        textRect.anchorMax = Vector2.one;
+        textRect.offsetMin = Vector2.zero;
+        textRect.offsetMax = Vector2.zero;
+        buttonText.text = label;
+        return button;
     }
 
     private void SetQuestionWorkbookPanelVisible(bool isVisible)

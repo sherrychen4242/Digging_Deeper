@@ -32,6 +32,7 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
     private int savedCubesDestroyedThisMatch;
     private int savedDiamondsFoundThisMatch;
     private int savedMonstersDestroyedThisMatch;
+    private double nextGardenHealthRecoveryTime;
 
     private void Start()
     {
@@ -40,6 +41,16 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
         if (photonView.IsMine)
         {
             LocalPlayer = this;
+
+            GardenSessionBuffController gardenSessionBuffs =
+                GetComponent<GardenSessionBuffController>();
+
+            if (gardenSessionBuffs == null)
+            {
+                gardenSessionBuffs = gameObject.AddComponent<GardenSessionBuffController>();
+            }
+
+            gardenSessionBuffs.InitializeForSession(this);
 
             if (!PhotonNetwork.IsMasterClient)
             {
@@ -221,6 +232,27 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
         photonView.RPC(nameof(RequestUsePotionOnMaster), RpcTarget.MasterClient);
     }
 
+    public void RequestGardenHealthRegeneration(int amount, float intervalSeconds)
+    {
+        if (!photonView.IsMine || !PhotonNetwork.InRoom || !IsAlive || amount <= 0 ||
+            intervalSeconds <= 0f)
+        {
+            return;
+        }
+
+        if (PhotonNetwork.IsMasterClient)
+        {
+            TryRestoreGardenHealthOnMaster(amount, intervalSeconds);
+            return;
+        }
+
+        photonView.RPC(
+            nameof(RequestGardenHealthRegenerationOnMaster),
+            RpcTarget.MasterClient,
+            amount,
+            intervalSeconds);
+    }
+
     public void ResetSavedProgressForTesting()
     {
         if (!photonView.IsMine)
@@ -369,6 +401,21 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
     }
 
     [PunRPC]
+    private void RequestGardenHealthRegenerationOnMaster(
+        int amount,
+        float intervalSeconds,
+        PhotonMessageInfo info)
+    {
+        if (!PhotonNetwork.IsMasterClient || photonView.Owner == null || info.Sender == null ||
+            info.Sender.ActorNumber != photonView.Owner.ActorNumber)
+        {
+            return;
+        }
+
+        TryRestoreGardenHealthOnMaster(amount, intervalSeconds);
+    }
+
+    [PunRPC]
     private void RequestResetPersistentInventoryOnMaster(PhotonMessageInfo info)
     {
         if (!PhotonNetwork.IsMasterClient || photonView.Owner == null || info.Sender == null ||
@@ -392,6 +439,28 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
 
         Potions--;
         Health = Mathf.Min(StartingHealth, Health + PotionHealthRestoreAmount);
+        BroadcastStats();
+    }
+
+    private void TryRestoreGardenHealthOnMaster(int amount, float intervalSeconds)
+    {
+        EnsureInitialized();
+
+        if (!PhotonNetwork.IsMasterClient || HasUnlimitedResources || amount <= 0 ||
+            intervalSeconds <= 0f || Health >= StartingHealth)
+        {
+            return;
+        }
+
+        double currentNetworkTime = PhotonNetwork.Time;
+
+        if (currentNetworkTime < nextGardenHealthRecoveryTime)
+        {
+            return;
+        }
+
+        nextGardenHealthRecoveryTime = currentNetworkTime + Mathf.Clamp(intervalSeconds, 0.1f, 3600f);
+        Health = Mathf.Min(StartingHealth, Health + Mathf.Clamp(amount, 1, StartingHealth));
         BroadcastStats();
     }
 

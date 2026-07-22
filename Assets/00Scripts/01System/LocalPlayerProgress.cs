@@ -49,6 +49,7 @@ public static class LocalPlayerProgress
         PlayerPrefs.DeleteKey(CubesDestroyedKey);
         PlayerPrefs.DeleteKey(DiamondsFoundKey);
         PlayerPrefs.DeleteKey(MonstersDestroyedKey);
+        GardenPlayerProgress.Reset();
         PlayerPrefs.Save();
     }
 
