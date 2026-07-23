@@ -9,8 +9,9 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
 {
     public const int StartingHealth = 100;
     public const int StartingEnergy = 200;
-    public const int RespawnDiamondPenalty = 10;
-    public const int PotionHealthRestoreAmount = 10;
+    public const int RespawnCrystalPenalty = 10;
+    public const int WaterHealthRestoreAmount = 10;
+    public const float QuestionAnswerImmunityDurationSeconds = 2f;
 
     public static PlayerStats LocalPlayer { get; private set; }
 
@@ -18,10 +19,10 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
 
     public int Health { get; private set; }
     public int Energy { get; private set; }
-    public int Diamonds { get; private set; }
-    public int Potions { get; private set; }
+    public int Crystals { get; private set; }
+    public int Water { get; private set; }
     public int CubesDestroyedThisMatch { get; private set; }
-    public int DiamondsFoundThisMatch { get; private set; }
+    public int CrystalsFoundThisMatch { get; private set; }
     public int MonstersDestroyedThisMatch { get; private set; }
     public bool IsAlive => HasUnlimitedResources || Health > 0;
     public bool HasUnlimitedResources =>
@@ -30,9 +31,11 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
     private bool isInitialized;
     private bool respawnRequested;
     private int savedCubesDestroyedThisMatch;
-    private int savedDiamondsFoundThisMatch;
+    private int savedCrystalsFoundThisMatch;
     private int savedMonstersDestroyedThisMatch;
     private double nextGardenHealthRecoveryTime;
+    private double questionImmunityEndTime;
+    private bool hasPendingQuestionAnswerImmunity;
 
     private void Start()
     {
@@ -57,8 +60,8 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
                 photonView.RPC(
                     nameof(SubmitInitialInventoryOnMaster),
                     RpcTarget.MasterClient,
-                    Diamonds,
-                    Potions);
+                    Crystals,
+                    Water);
             }
         }
     }
@@ -125,7 +128,7 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
         BroadcastStats();
     }
 
-    public void AddDiamondsOnMaster(int amount)
+    public void AddCrystalsOnMaster(int amount)
     {
         EnsureInitialized();
 
@@ -134,12 +137,12 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
             return;
         }
 
-        Diamonds += amount;
-        DiamondsFoundThisMatch += amount;
+        Crystals += amount;
+        CrystalsFoundThisMatch += amount;
         BroadcastStats();
     }
 
-    public void AddPotionsOnMaster(int amount)
+    public void AddWaterOnMaster(int amount)
     {
         EnsureInitialized();
 
@@ -148,7 +151,7 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
             return;
         }
 
-        Potions += amount;
+        Water += amount;
         BroadcastStats();
     }
 
@@ -182,7 +185,8 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
     {
         EnsureInitialized();
 
-        if (!PhotonNetwork.IsMasterClient || amount <= 0 || HasUnlimitedResources)
+        if (!PhotonNetwork.IsMasterClient || amount <= 0 || HasUnlimitedResources ||
+            PhotonNetwork.Time < questionImmunityEndTime)
         {
             return;
         }
@@ -216,7 +220,7 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
         photonView.RPC(nameof(RequestFallRespawnOnMaster), RpcTarget.MasterClient);
     }
 
-    public void RequestUsePotion()
+    public void RequestUseWater()
     {
         if (!photonView.IsMine || !PhotonNetwork.InRoom || !IsAlive)
         {
@@ -225,11 +229,39 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
 
         if (PhotonNetwork.IsMasterClient)
         {
-            TryUsePotionOnMaster();
+            TryUseWaterOnMaster();
             return;
         }
 
-        photonView.RPC(nameof(RequestUsePotionOnMaster), RpcTarget.MasterClient);
+        photonView.RPC(nameof(RequestUseWaterOnMaster), RpcTarget.MasterClient);
+    }
+
+    public void RecordQuestionAnsweredOnMaster()
+    {
+        if (!PhotonNetwork.IsMasterClient || HasUnlimitedResources)
+        {
+            return;
+        }
+
+        hasPendingQuestionAnswerImmunity = true;
+    }
+
+    public void RequestQuestionAnswerImmunity()
+    {
+        if (!photonView.IsMine || !PhotonNetwork.InRoom)
+        {
+            return;
+        }
+
+        if (PhotonNetwork.IsMasterClient)
+        {
+            ActivateQuestionAnswerImmunityOnMaster();
+            return;
+        }
+
+        photonView.RPC(
+            nameof(RequestQuestionAnswerImmunityOnMaster),
+            RpcTarget.MasterClient);
     }
 
     public void RequestGardenHealthRegeneration(int amount, float intervalSeconds)
@@ -262,7 +294,7 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
 
         LocalPlayerProgress.Reset();
         savedCubesDestroyedThisMatch = CubesDestroyedThisMatch;
-        savedDiamondsFoundThisMatch = DiamondsFoundThisMatch;
+        savedCrystalsFoundThisMatch = CrystalsFoundThisMatch;
         savedMonstersDestroyedThisMatch = MonstersDestroyedThisMatch;
 
         if (!PhotonNetwork.InRoom || HasUnlimitedResources)
@@ -308,10 +340,10 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
         LocalPlayerProgressSnapshot savedProgress = photonView.IsMine && !HasUnlimitedResources
             ? LocalPlayerProgress.GetSnapshot()
             : default;
-        Diamonds = savedProgress.Diamonds;
-        Potions = savedProgress.Potions;
+        Crystals = savedProgress.Crystals;
+        Water = savedProgress.Water;
         CubesDestroyedThisMatch = 0;
-        DiamondsFoundThisMatch = 0;
+        CrystalsFoundThisMatch = 0;
         MonstersDestroyedThisMatch = 0;
         isInitialized = true;
         NotifyStatsChanged();
@@ -324,10 +356,10 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
             RpcTarget.All,
             Health,
             Energy,
-            Diamonds,
-            Potions,
+            Crystals,
+            Water,
             CubesDestroyedThisMatch,
-            DiamondsFoundThisMatch,
+            CrystalsFoundThisMatch,
             MonstersDestroyedThisMatch);
     }
 
@@ -335,10 +367,10 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
     private void ApplyAuthoritativeStats(
         int health,
         int energy,
-        int diamonds,
-        int potions,
+        int crystals,
+        int water,
         int cubesDestroyedThisMatch,
-        int diamondsFoundThisMatch,
+        int crystalsFoundThisMatch,
         int monstersDestroyedThisMatch)
     {
         if (HasUnlimitedResources)
@@ -348,10 +380,10 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
 
         Health = Mathf.Max(0, health);
         Energy = Mathf.Max(0, energy);
-        Diamonds = Mathf.Max(0, diamonds);
-        Potions = Mathf.Max(0, potions);
+        Crystals = Mathf.Max(0, crystals);
+        Water = Mathf.Max(0, water);
         CubesDestroyedThisMatch = Mathf.Max(0, cubesDestroyedThisMatch);
-        DiamondsFoundThisMatch = Mathf.Max(0, diamondsFoundThisMatch);
+        CrystalsFoundThisMatch = Mathf.Max(0, crystalsFoundThisMatch);
         MonstersDestroyedThisMatch = Mathf.Max(0, monstersDestroyedThisMatch);
         isInitialized = true;
         NotifyStatsChanged();
@@ -359,8 +391,8 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
 
     [PunRPC]
     private void SubmitInitialInventoryOnMaster(
-        int diamonds,
-        int potions,
+        int crystals,
+        int water,
         PhotonMessageInfo info)
     {
         if (!PhotonNetwork.IsMasterClient || HasUnlimitedResources ||
@@ -371,8 +403,8 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
         }
 
         EnsureInitialized();
-        Diamonds = Mathf.Max(0, diamonds);
-        Potions = Mathf.Max(0, potions);
+        Crystals = Mathf.Max(0, crystals);
+        Water = Mathf.Max(0, water);
         BroadcastStats();
     }
 
@@ -389,7 +421,7 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
     }
 
     [PunRPC]
-    private void RequestUsePotionOnMaster(PhotonMessageInfo info)
+    private void RequestUseWaterOnMaster(PhotonMessageInfo info)
     {
         if (!PhotonNetwork.IsMasterClient || photonView.Owner == null || info.Sender == null ||
             info.Sender.ActorNumber != photonView.Owner.ActorNumber)
@@ -397,7 +429,19 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
             return;
         }
 
-        TryUsePotionOnMaster();
+        TryUseWaterOnMaster();
+    }
+
+    [PunRPC]
+    private void RequestQuestionAnswerImmunityOnMaster(PhotonMessageInfo info)
+    {
+        if (!PhotonNetwork.IsMasterClient || photonView.Owner == null || info.Sender == null ||
+            info.Sender.ActorNumber != photonView.Owner.ActorNumber)
+        {
+            return;
+        }
+
+        ActivateQuestionAnswerImmunityOnMaster();
     }
 
     [PunRPC]
@@ -427,19 +471,33 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
         ResetPersistentInventoryOnMaster();
     }
 
-    private void TryUsePotionOnMaster()
+    private void TryUseWaterOnMaster()
     {
         EnsureInitialized();
 
-        if (!PhotonNetwork.IsMasterClient || HasUnlimitedResources || Potions <= 0 ||
+        if (!PhotonNetwork.IsMasterClient || HasUnlimitedResources || Water <= 0 ||
             Health >= StartingHealth)
         {
             return;
         }
 
-        Potions--;
-        Health = Mathf.Min(StartingHealth, Health + PotionHealthRestoreAmount);
+        Water--;
+        Health = Mathf.Min(StartingHealth, Health + WaterHealthRestoreAmount);
         BroadcastStats();
+    }
+
+    private void ActivateQuestionAnswerImmunityOnMaster()
+    {
+        if (!PhotonNetwork.IsMasterClient || HasUnlimitedResources ||
+            !hasPendingQuestionAnswerImmunity)
+        {
+            return;
+        }
+
+        hasPendingQuestionAnswerImmunity = false;
+        questionImmunityEndTime = Mathf.Max(
+            (float)questionImmunityEndTime,
+            (float)(PhotonNetwork.Time + QuestionAnswerImmunityDurationSeconds));
     }
 
     private void TryRestoreGardenHealthOnMaster(int amount, float intervalSeconds)
@@ -473,8 +531,8 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
             return;
         }
 
-        Diamonds = 0;
-        Potions = 0;
+        Crystals = 0;
+        Water = 0;
         BroadcastStats();
     }
 
@@ -494,7 +552,7 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
                 Health = StartingHealth;
             }
 
-            Diamonds = Mathf.Max(0, Diamonds - RespawnDiamondPenalty);
+            Crystals = Mathf.Max(0, Crystals - RespawnCrystalPenalty);
             BroadcastStats();
         }
 
@@ -535,20 +593,20 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
             return;
         }
 
-        LocalPlayerProgress.SaveInventory(Diamonds, Potions);
+        LocalPlayerProgress.SaveInventory(Crystals, Water);
         LocalPlayerProgress.AddCubesDestroyed(
             Mathf.Max(0, CubesDestroyedThisMatch - savedCubesDestroyedThisMatch));
-        LocalPlayerProgress.AddDiamondsFound(
-            Mathf.Max(0, DiamondsFoundThisMatch - savedDiamondsFoundThisMatch));
+        LocalPlayerProgress.AddCrystalsFound(
+            Mathf.Max(0, CrystalsFoundThisMatch - savedCrystalsFoundThisMatch));
         LocalPlayerProgress.AddMonstersDestroyed(
             Mathf.Max(0, MonstersDestroyedThisMatch - savedMonstersDestroyedThisMatch));
 
         savedCubesDestroyedThisMatch = Mathf.Max(
             savedCubesDestroyedThisMatch,
             CubesDestroyedThisMatch);
-        savedDiamondsFoundThisMatch = Mathf.Max(
-            savedDiamondsFoundThisMatch,
-            DiamondsFoundThisMatch);
+        savedCrystalsFoundThisMatch = Mathf.Max(
+            savedCrystalsFoundThisMatch,
+            CrystalsFoundThisMatch);
         savedMonstersDestroyedThisMatch = Mathf.Max(
             savedMonstersDestroyedThisMatch,
             MonstersDestroyedThisMatch);

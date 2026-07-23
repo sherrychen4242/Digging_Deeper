@@ -1,15 +1,19 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using Photon.Pun;
 using TMPro;
 using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.Serialization;
+using UnityEngine.UI;
 
 public readonly struct MatchResultEntry
 {
     public MatchResultEntry(
         int actorNumber,
         string playerName,
-        int diamondsFound,
+        int crystalsFound,
         int cubesDestroyed,
         int monstersDestroyed)
     {
@@ -17,14 +21,14 @@ public readonly struct MatchResultEntry
         PlayerName = string.IsNullOrWhiteSpace(playerName)
             ? $"Miner {actorNumber}"
             : playerName;
-        DiamondsFound = Mathf.Max(0, diamondsFound);
+        CrystalsFound = Mathf.Max(0, crystalsFound);
         CubesDestroyed = Mathf.Max(0, cubesDestroyed);
         MonstersDestroyed = Mathf.Max(0, monstersDestroyed);
     }
 
     public int ActorNumber { get; }
     public string PlayerName { get; }
-    public int DiamondsFound { get; }
+    public int CrystalsFound { get; }
     public int CubesDestroyed { get; }
     public int MonstersDestroyed { get; }
 }
@@ -46,19 +50,22 @@ public sealed class MatchSummaryOverlay : MonoBehaviour
 {
     private enum RankingMetric
     {
-        DiamondsFound,
+        CrystalsFound,
         CubesDestroyed,
         MonstersDestroyed
     }
 
     public static MatchSummaryOverlay Instance { get; private set; }
+    public static bool IsSummaryVisible => Instance != null && Instance.isShowing;
 
     [Header("Panel")]
     [SerializeField] private GameObject summaryPanel;
+    [SerializeField] private Button returnToLobbyButton;
 
     [Header("Summary Text")]
     [SerializeField] private TMP_Text winnerText;
-    [SerializeField] private TMP_Text diamondsFoundRankingText;
+    [SerializeField, FormerlySerializedAs("diamondsFoundRankingText")]
+    private TMP_Text crystalsFoundRankingText;
     [SerializeField] private TMP_Text cubesDestroyedRankingText;
     [SerializeField] private TMP_Text monstersDestroyedRankingText;
 
@@ -88,6 +95,8 @@ public sealed class MatchSummaryOverlay : MonoBehaviour
         }
 
         Instance = this;
+        EnsureReturnToLobbyButton();
+        BindReturnToLobbyButton();
         HideSummary();
     }
 
@@ -102,6 +111,8 @@ public sealed class MatchSummaryOverlay : MonoBehaviour
         {
             Time.timeScale = 1f;
         }
+
+        UnbindReturnToLobbyButton();
     }
 
     private void ShowInternal(MatchSummaryData summary)
@@ -116,8 +127,8 @@ public sealed class MatchSummaryOverlay : MonoBehaviour
 
         SetText(winnerText, $"{summary.WinnerName} found the magic orb");
         SetText(
-            diamondsFoundRankingText,
-            BuildRankingText("Diamonds Found", summary.Players, RankingMetric.DiamondsFound));
+            crystalsFoundRankingText,
+            BuildRankingText("Crystals Found", summary.Players, RankingMetric.CrystalsFound));
         SetText(
             cubesDestroyedRankingText,
             BuildRankingText("Cubes Destroyed", summary.Players, RankingMetric.CubesDestroyed));
@@ -141,6 +152,36 @@ public sealed class MatchSummaryOverlay : MonoBehaviour
         }
 
         isShowing = false;
+    }
+
+    public void ReturnToLobby()
+    {
+        if (PhotonNetwork.InRoom && !PhotonNetwork.IsMasterClient)
+        {
+            SetText(
+                winnerText,
+                "Please wait for the teacher to return to the lobby.");
+            return;
+        }
+
+        Time.timeScale = 1f;
+
+        if (PhotonNetwork.InRoom && PhotonNetwork.IsMasterClient)
+        {
+            SetText(winnerText, "Returning everyone to the lobby...");
+
+            if (returnToLobbyButton != null)
+            {
+                returnToLobbyButton.interactable = false;
+            }
+
+            if (NetworkGameManager.RequestSummaryReturnToLobby())
+            {
+                return;
+            }
+        }
+
+        SceneManager.LoadScene("MainMenu");
     }
 
     private static void SetText(TMP_Text text, string value)
@@ -210,10 +251,72 @@ public sealed class MatchSummaryOverlay : MonoBehaviour
     {
         return metric switch
         {
-            RankingMetric.DiamondsFound => entry.DiamondsFound,
+            RankingMetric.CrystalsFound => entry.CrystalsFound,
             RankingMetric.CubesDestroyed => entry.CubesDestroyed,
             RankingMetric.MonstersDestroyed => entry.MonstersDestroyed,
             _ => 0
         };
+    }
+
+    private void EnsureReturnToLobbyButton()
+    {
+        if (returnToLobbyButton != null || summaryPanel == null ||
+            summaryPanel.transform is not RectTransform panelTransform)
+        {
+            return;
+        }
+
+        GameObject buttonObject = new GameObject(
+            "Return To Lobby Button",
+            typeof(RectTransform),
+            typeof(Image),
+            typeof(Button));
+        RectTransform buttonTransform = buttonObject.GetComponent<RectTransform>();
+        buttonTransform.SetParent(panelTransform, false);
+        buttonTransform.anchorMin = new Vector2(0.5f, 0f);
+        buttonTransform.anchorMax = new Vector2(0.5f, 0f);
+        buttonTransform.pivot = new Vector2(0.5f, 0f);
+        buttonTransform.anchoredPosition = new Vector2(0f, 24f);
+        buttonTransform.sizeDelta = new Vector2(260f, 46f);
+
+        Image image = buttonObject.GetComponent<Image>();
+        image.color = new Color(0.14f, 0.42f, 0.22f, 1f);
+        returnToLobbyButton = buttonObject.GetComponent<Button>();
+        returnToLobbyButton.targetGraphic = image;
+
+        GameObject textObject = new GameObject(
+            "Label",
+            typeof(RectTransform),
+            typeof(TextMeshProUGUI));
+        RectTransform textTransform = textObject.GetComponent<RectTransform>();
+        textTransform.SetParent(buttonTransform, false);
+        textTransform.anchorMin = Vector2.zero;
+        textTransform.anchorMax = Vector2.one;
+        textTransform.offsetMin = Vector2.zero;
+        textTransform.offsetMax = Vector2.zero;
+
+        TextMeshProUGUI label = textObject.GetComponent<TextMeshProUGUI>();
+        label.font = TMP_Settings.defaultFontAsset;
+        label.fontSize = 20f;
+        label.alignment = TextAlignmentOptions.Center;
+        label.color = Color.white;
+        label.text = "Return to Lobby";
+        label.raycastTarget = false;
+    }
+
+    private void BindReturnToLobbyButton()
+    {
+        if (returnToLobbyButton != null)
+        {
+            returnToLobbyButton.onClick.AddListener(ReturnToLobby);
+        }
+    }
+
+    private void UnbindReturnToLobbyButton()
+    {
+        if (returnToLobbyButton != null)
+        {
+            returnToLobbyButton.onClick.RemoveListener(ReturnToLobby);
+        }
     }
 }

@@ -46,6 +46,8 @@ MonoBehaviour:
   - SubmitInitialInventoryOnMaster
   - RequestResetPersistentInventoryOnMaster
   - RequestGardenHealthRegenerationOnMaster
+  - RequestQuestionAnswerImmunityOnMaster
+  - RequestUseWaterOnMaster
   DisableAutoOpenWizard: 1
   ShowSettings: 1
   DevRegionSetOnce: 0

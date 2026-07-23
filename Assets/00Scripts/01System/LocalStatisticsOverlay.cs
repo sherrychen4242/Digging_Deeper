@@ -1,5 +1,6 @@
 using TMPro;
 using UnityEngine;
+using UnityEngine.Serialization;
 using UnityEngine.UI;
 
 [DisallowMultipleComponent]
@@ -10,10 +11,10 @@ public sealed class LocalStatisticsOverlay : MonoBehaviour
     [SerializeField] private Button closeButton;
 
     [Header("Statistics Text")]
-    [SerializeField] private TMP_Text diamondsText;
-    [SerializeField] private TMP_Text potionsText;
+    [SerializeField, FormerlySerializedAs("diamondsText")] private TMP_Text crystalsText;
+    [SerializeField, FormerlySerializedAs("potionsText")] private TMP_Text waterText;
     [SerializeField] private TMP_Text cubesDestroyedText;
-    [SerializeField] private TMP_Text diamondsFoundText;
+    [SerializeField, FormerlySerializedAs("diamondsFoundText")] private TMP_Text crystalsFoundText;
     [SerializeField] private TMP_Text monstersDestroyedText;
 
     private void Awake()
@@ -61,10 +62,10 @@ public sealed class LocalStatisticsOverlay : MonoBehaviour
     public void RefreshStatistics()
     {
         LocalPlayerProgressSnapshot progress = LocalPlayerProgress.GetSnapshot();
-        SetText(diamondsText, $"Diamonds: {progress.Diamonds}");
-        SetText(potionsText, $"Potions: {progress.Potions}");
+        SetText(crystalsText, $"Crystals: {progress.Crystals}");
+        SetText(waterText, $"Water: {progress.Water}");
         SetText(cubesDestroyedText, $"Cubes Destroyed: {progress.CubesDestroyed}");
-        SetText(diamondsFoundText, $"Diamonds Found: {progress.DiamondsFound}");
+        SetText(crystalsFoundText, $"Crystals Found: {progress.CrystalsFound}");
         SetText(monstersDestroyedText, $"Monsters Destroyed: {progress.MonstersDestroyed}");
     }
 

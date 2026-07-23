@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Photon.Pun;
 using Photon.Realtime;
 using UnityEngine;
+using UnityEngine.Serialization;
 using EventData = ExitGames.Client.Photon.EventData;
 using Hashtable = ExitGames.Client.Photon.Hashtable;
 using SendOptions = ExitGames.Client.Photon.SendOptions;
@@ -11,8 +12,8 @@ public enum VoxelContent : byte
 {
     Plain = 0,
     Monster = 1,
-    Potion = 2,
-    Diamonds = 3,
+    Water = 2,
+    Crystals = 3,
     MagicOrb = 4
 }
 
@@ -37,8 +38,12 @@ public static class GameplayEventCodes
 public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCallback
 {
     public const string WorldSeedPropertyKey = "WorldSeed";
+    public const string WorldSizePropertyKey = "WorldSize";
 
     private const int VoxelDestructionEnergyCost = 20;
+    private const int MinimumWorldSize = 8;
+    private const int MaximumWorldSize = 20;
+    private const int PlayerCountAtMaximumWorldSize = 20;
     private const float SurfacePointBias = 0.01f;
     private const int MagicOrbRegionSize = 5;
     private const int MagicOrbSeedSalt = 417;
@@ -47,23 +52,25 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     public static ProceduralVoxelWorld Instance { get; private set; }
 
     [Header("World Shape")]
-    [SerializeField] private int worldSize = 50;
+    [SerializeField] private int worldSize = MinimumWorldSize;
     [SerializeField] private int chunkSize = 10;
     [SerializeField] private Vector3 worldOrigin = new Vector3(-25f, 0f, -25f);
     [SerializeField] private GameObject earthCubePrefab;
 
     [Header("Prefabs & Effects")]
     [SerializeField] private GameObject monsterPrefab;
-    [SerializeField] private GameObject potionPrefab;
-    [SerializeField] private GameObject diamondPrefab;
+    [SerializeField, FormerlySerializedAs("potionPrefab")] private GameObject waterPrefab;
+    [SerializeField, FormerlySerializedAs("diamondPrefab")] private GameObject crystalPrefab;
     [SerializeField] private GameObject magicOrbPrefab;
     [SerializeField] private GameObject earthDestroyParticleEffectPrefab;
     [SerializeField] private float earthDestroyEffectFallbackLifetime = 4f;
 
     [Header("Cube Contents")]
     [SerializeField, Range(0, 100)] private int monsterChancePercent = 2;
-    [SerializeField, Range(0, 100)] private int potionChancePercent = 3;
-    [SerializeField, Range(0, 100)] private int diamondChancePercent = 10;
+    [SerializeField, Range(0, 100), FormerlySerializedAs("potionChancePercent")]
+    private int waterChancePercent = 3;
+    [SerializeField, Range(0, 100), FormerlySerializedAs("diamondChancePercent")]
+    private int crystalChancePercent = 10;
 
     [Header("Interaction")]
     [SerializeField] private float maximumDestroyDistance = 5f;
@@ -77,9 +84,6 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     [SerializeField] private float monsterAttackDistance = 1.25f;
     [SerializeField] private float monsterAttackInterval = 1f;
     [SerializeField] private int monsterDamage = 10;
-
-    [Header("Match End")]
-    [SerializeField, Min(1f)] private float matchSummaryDuration = 10f;
 
     [Header("Developer Shortcuts")]
     [SerializeField] private bool enableResetSavedProgressShortcut;
@@ -103,8 +107,8 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     private readonly Dictionary<int, WorldMonster> monsters = new Dictionary<int, WorldMonster>();
 
     private Coroutine generationRoutine;
-    private Coroutine matchEndRoutine;
     private int worldSeed;
+    private int generatedWorldSize;
     private bool hasWorldSeed;
     private Vector3Int magicOrbVoxelPosition;
     private bool hasMagicOrbVoxel;
@@ -115,6 +119,8 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         public VoxelContent Content;
         public int Amount;
         public Vector3 Position;
+        public int FinderActorNumber;
+        public bool IsPublic;
     }
 
     private void Awake()
@@ -126,9 +132,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         }
 
         Instance = this;
-        transform.position = worldOrigin;
-        worldSize = Mathf.Max(1, worldSize);
-        chunkSize = Mathf.Clamp(chunkSize, 1, worldSize);
+        ApplyWorldSize(worldSize);
     }
 
     private void Start()
@@ -164,18 +168,19 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     {
         if (newMasterClient.IsLocal)
         {
-            EnsureWorldSeed();
+            EnsureWorldConfiguration();
         }
     }
 
     public override void OnRoomPropertiesUpdate(Hashtable propertiesThatChanged)
     {
-        if (!propertiesThatChanged.TryGetValue(WorldSeedPropertyKey, out object seedValue))
+        if (!propertiesThatChanged.ContainsKey(WorldSeedPropertyKey) &&
+            !propertiesThatChanged.ContainsKey(WorldSizePropertyKey))
         {
             return;
         }
 
-        BeginGeneration((int)seedValue);
+        TryBeginGenerationFromRoomProperties();
     }
 
     public void InitializeForCurrentRoom()
@@ -185,12 +190,8 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             return;
         }
 
-        EnsureWorldSeed();
-
-        if (PhotonNetwork.CurrentRoom.CustomProperties.TryGetValue(WorldSeedPropertyKey, out object seedValue))
-        {
-            BeginGeneration((int)seedValue);
-        }
+        EnsureWorldConfiguration();
+        TryBeginGenerationFromRoomProperties();
     }
 
     public void RequestDestroyVoxel(Vector3Int voxelPosition)
@@ -283,14 +284,14 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             return VoxelContent.Monster;
         }
 
-        if (contentRoll < monsterChancePercent + potionChancePercent)
+        if (contentRoll < monsterChancePercent + waterChancePercent)
         {
-            return VoxelContent.Potion;
+            return VoxelContent.Water;
         }
 
-        if (contentRoll < monsterChancePercent + potionChancePercent + diamondChancePercent)
+        if (contentRoll < monsterChancePercent + waterChancePercent + crystalChancePercent)
         {
-            return VoxelContent.Diamonds;
+            return VoxelContent.Crystals;
         }
 
         return VoxelContent.Plain;
@@ -369,28 +370,74 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         }
     }
 
-    private void EnsureWorldSeed()
+    private void EnsureWorldConfiguration()
     {
         if (!PhotonNetwork.InRoom || !PhotonNetwork.IsMasterClient)
         {
             return;
         }
 
-        if (PhotonNetwork.CurrentRoom.CustomProperties.TryGetValue(WorldSeedPropertyKey, out object seedValue))
+        Hashtable roomProperties = PhotonNetwork.CurrentRoom.CustomProperties;
+        bool hasSeed = roomProperties.TryGetValue(WorldSeedPropertyKey, out object seedValue);
+        bool hasSize = roomProperties.TryGetValue(WorldSizePropertyKey, out object sizeValue);
+
+        if (hasSeed && hasSize)
         {
-            BeginGeneration((int)seedValue);
             return;
         }
 
-        int seed = Random.Range(1, int.MaxValue);
-        PhotonNetwork.CurrentRoom.SetCustomProperties(
-            new Hashtable { { WorldSeedPropertyKey, seed } });
+        int seed = hasSeed ? (int)seedValue : Random.Range(1, int.MaxValue);
+        int size = hasSize
+            ? Mathf.Clamp((int)sizeValue, MinimumWorldSize, MaximumWorldSize)
+            : CalculateWorldSizeForPlayerCount(PhotonNetwork.CurrentRoom.PlayerCount);
+        PhotonNetwork.CurrentRoom.SetCustomProperties(new Hashtable
+        {
+            { WorldSeedPropertyKey, seed },
+            { WorldSizePropertyKey, size }
+        });
+        ApplyWorldSize(size);
         BeginGeneration(seed);
+    }
+
+    private void TryBeginGenerationFromRoomProperties()
+    {
+        if (!PhotonNetwork.InRoom ||
+            !PhotonNetwork.CurrentRoom.CustomProperties.TryGetValue(
+                WorldSeedPropertyKey,
+                out object seedValue) ||
+            !PhotonNetwork.CurrentRoom.CustomProperties.TryGetValue(
+                WorldSizePropertyKey,
+                out object sizeValue))
+        {
+            return;
+        }
+
+        ApplyWorldSize((int)sizeValue);
+        BeginGeneration((int)seedValue);
+    }
+
+    private void ApplyWorldSize(int requestedWorldSize)
+    {
+        worldSize = Mathf.Clamp(requestedWorldSize, MinimumWorldSize, MaximumWorldSize);
+        chunkSize = Mathf.Clamp(chunkSize, 1, worldSize);
+        worldOrigin = new Vector3(-worldSize * 0.5f, worldOrigin.y, -worldSize * 0.5f);
+        transform.position = worldOrigin;
+    }
+
+    private static int CalculateWorldSizeForPlayerCount(int playerCount)
+    {
+        int cappedPlayerCount = Mathf.Clamp(playerCount, 1, PlayerCountAtMaximumWorldSize);
+        float progress = (cappedPlayerCount - 1f) /
+            (PlayerCountAtMaximumWorldSize - 1f);
+        return Mathf.Clamp(
+            Mathf.CeilToInt(Mathf.Lerp(MinimumWorldSize, MaximumWorldSize, progress)),
+            MinimumWorldSize,
+            MaximumWorldSize);
     }
 
     private void BeginGeneration(int seed)
     {
-        if (hasWorldSeed && worldSeed == seed &&
+        if (hasWorldSeed && worldSeed == seed && generatedWorldSize == worldSize &&
             (IsGenerated || generationRoutine != null))
         {
             return;
@@ -403,6 +450,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
         ClearWorld();
         worldSeed = seed;
+        generatedWorldSize = worldSize;
         hasWorldSeed = true;
         SelectMagicOrbVoxel();
         generationRoutine = StartCoroutine(GenerateWorld());
@@ -507,7 +555,10 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             new RaiseEventOptions { Receivers = ReceiverGroup.Others },
             SendOptions.SendReliable);
 
-        SpawnVoxelContent(voxelPosition);
+        SpawnVoxelContent(
+            voxelPosition,
+            actorNumber,
+            playerStats.HasUnlimitedResources);
     }
 
     private void ApplyDestroyedVoxel(Vector3Int voxelPosition)
@@ -521,7 +572,10 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         SpawnEarthDestroyEffect(GetVoxelCenter(voxelPosition));
     }
 
-    private void SpawnVoxelContent(Vector3Int voxelPosition)
+    private void SpawnVoxelContent(
+        Vector3Int voxelPosition,
+        int finderActorNumber,
+        bool isPublicReward)
     {
         VoxelContent content = GetVoxelContent(voxelPosition);
 
@@ -530,37 +584,51 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             case VoxelContent.Monster:
                 SpawnMonster(GetVoxelId(voxelPosition), GetVoxelCenter(voxelPosition));
                 break;
-            case VoxelContent.Potion:
+            case VoxelContent.Water:
                 SpawnReward(
                     GetVoxelId(voxelPosition),
-                    VoxelContent.Potion,
+                    VoxelContent.Water,
                     1,
-                    GetVoxelCenter(voxelPosition));
+                    GetVoxelCenter(voxelPosition),
+                    finderActorNumber,
+                    isPublicReward);
                 break;
-            case VoxelContent.Diamonds:
+            case VoxelContent.Crystals:
                 SpawnReward(
                     GetVoxelId(voxelPosition),
-                    VoxelContent.Diamonds,
-                    GetDiamondAmount(voxelPosition),
-                    GetVoxelCenter(voxelPosition));
+                    VoxelContent.Crystals,
+                    GetCrystalAmount(voxelPosition),
+                    GetVoxelCenter(voxelPosition),
+                    finderActorNumber,
+                    isPublicReward);
                 break;
             case VoxelContent.MagicOrb:
                 SpawnReward(
                     GetVoxelId(voxelPosition),
                     VoxelContent.MagicOrb,
                     1,
-                    GetVoxelCenter(voxelPosition));
+                    GetVoxelCenter(voxelPosition),
+                    finderActorNumber,
+                    isPublicReward);
                 break;
         }
     }
 
-    private void SpawnReward(int rewardId, VoxelContent content, int amount, Vector3 position)
+    private void SpawnReward(
+        int rewardId,
+        VoxelContent content,
+        int amount,
+        Vector3 position,
+        int finderActorNumber,
+        bool isPublic)
     {
         RewardState reward = new RewardState
         {
             Content = content,
             Amount = amount,
-            Position = position
+            Position = position,
+            FinderActorNumber = finderActorNumber,
+            IsPublic = isPublic
         };
 
         rewards[rewardId] = reward;
@@ -568,7 +636,15 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
         PhotonNetwork.RaiseEvent(
             GameplayEventCodes.SpawnReward,
-            new object[] { rewardId, (byte)content, amount, position },
+            new object[]
+            {
+                rewardId,
+                (byte)content,
+                amount,
+                position,
+                finderActorNumber,
+                isPublic
+            },
             new RaiseEventOptions { Receivers = ReceiverGroup.Others },
             SendOptions.SendReliable);
     }
@@ -615,7 +691,13 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         PlayerStats playerStats = PlayerStats.FindForActorNumber(actorNumber);
 
         if (playerStats == null || !playerStats.IsAlive ||
-            Vector3.Distance(playerStats.transform.position, reward.Position) > pickupMagnetDistance)
+            (reward.Content != VoxelContent.MagicOrb &&
+             Vector3.Distance(playerStats.transform.position, reward.Position) > pickupMagnetDistance))
+        {
+            return;
+        }
+
+        if (!reward.IsPublic && actorNumber != reward.FinderActorNumber)
         {
             return;
         }
@@ -639,13 +721,13 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             return;
         }
 
-        if (reward.Content == VoxelContent.Potion)
+        if (reward.Content == VoxelContent.Water)
         {
-            playerStats.AddPotionsOnMaster(reward.Amount);
+            playerStats.AddWaterOnMaster(reward.Amount);
         }
-        else if (reward.Content == VoxelContent.Diamonds)
+        else if (reward.Content == VoxelContent.Crystals)
         {
-            playerStats.AddDiamondsOnMaster(reward.Amount);
+            playerStats.AddCrystalsOnMaster(reward.Amount);
         }
 
         RemoveReward(rewardId);
@@ -659,7 +741,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
     private void HandleSpawnReward(object eventData)
     {
-        if (eventData is not object[] data || data.Length != 4)
+        if (eventData is not object[] data || data.Length != 6)
         {
             return;
         }
@@ -669,7 +751,9 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         {
             Content = (VoxelContent)(byte)data[1],
             Amount = (int)data[2],
-            Position = (Vector3)data[3]
+            Position = (Vector3)data[3],
+            FinderActorNumber = (int)data[4],
+            IsPublic = (bool)data[5]
         };
 
         rewards[rewardId] = reward;
@@ -726,7 +810,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         {
             if (serializedResult is not object[] entry || entry.Length != 5 ||
                 entry[0] is not int actorNumber || entry[1] is not string playerName ||
-                entry[2] is not int diamondsFound || entry[3] is not int cubesDestroyed ||
+                entry[2] is not int crystalsFound || entry[3] is not int cubesDestroyed ||
                 entry[4] is not int monstersDestroyed)
             {
                 continue;
@@ -735,7 +819,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             results.Add(new MatchResultEntry(
                 actorNumber,
                 playerName,
-                diamondsFound,
+                crystalsFound,
                 cubesDestroyed,
                 monstersDestroyed));
         }
@@ -752,7 +836,14 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
         GameObject rewardObject = new GameObject($"{reward.Content}Reward_{rewardId}");
         WorldRewardPickup pickup = rewardObject.AddComponent<WorldRewardPickup>();
-        pickup.Initialize(this, rewardId, reward.Content, reward.Position, GetRewardPrefab(reward.Content));
+        pickup.Initialize(
+            this,
+            rewardId,
+            reward.Content,
+            reward.Position,
+            GetRewardPrefab(reward.Content),
+            reward.FinderActorNumber,
+            reward.IsPublic);
         rewardObjects.Add(rewardId, pickup);
     }
 
@@ -773,8 +864,8 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     {
         return content switch
         {
-            VoxelContent.Potion => potionPrefab,
-            VoxelContent.Diamonds => diamondPrefab,
+            VoxelContent.Water => waterPrefab,
+            VoxelContent.Crystals => crystalPrefab,
             VoxelContent.MagicOrb => magicOrbPrefab,
             _ => null
         };
@@ -836,7 +927,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         }
     }
 
-    private int GetDiamondAmount(Vector3Int voxelPosition)
+    private int GetCrystalAmount(Vector3Int voxelPosition)
     {
         return 10 + (GetDeterministicValue(voxelPosition, 1) % 90);
     }
@@ -923,7 +1014,15 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             DeveloperMagicOrbRewardId,
             VoxelContent.MagicOrb,
             1,
-            Vector3.zero);
+            GetMagicOrbOriginSpawnPosition(),
+            PhotonNetwork.LocalPlayer != null ? PhotonNetwork.LocalPlayer.ActorNumber : 0,
+            true);
+    }
+
+    private Vector3 GetMagicOrbOriginSpawnPosition()
+    {
+        Vector3 safeSpawnPosition = GetSafeSpawnPosition(Vector3.zero);
+        return new Vector3(0f, safeSpawnPosition.y, 0f);
     }
 
     private void FinishMatchOnMaster(PlayerStats winner)
@@ -948,7 +1047,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             results.Add(new MatchResultEntry(
                 player.ActorNumber,
                 player.NickName,
-                playerStats.DiamondsFoundThisMatch,
+                playerStats.CrystalsFoundThisMatch,
                 playerStats.CubesDestroyedThisMatch,
                 playerStats.MonstersDestroyedThisMatch));
         }
@@ -964,7 +1063,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             {
                 entry.ActorNumber,
                 entry.PlayerName,
-                entry.DiamondsFound,
+                entry.CrystalsFound,
                 entry.CubesDestroyed,
                 entry.MonstersDestroyed
             };
@@ -988,25 +1087,6 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
         isMatchFinished = true;
         MatchSummaryOverlay.Show(summary);
-
-        if (matchEndRoutine == null)
-        {
-            matchEndRoutine = StartCoroutine(ReturnToRoomAfterSummary());
-        }
-    }
-
-    private IEnumerator ReturnToRoomAfterSummary()
-    {
-        yield return new WaitForSecondsRealtime(matchSummaryDuration);
-
-        if (!PhotonNetwork.IsMasterClient || !PhotonNetwork.InRoom)
-        {
-            yield break;
-        }
-
-        PhotonNetwork.CurrentRoom.IsOpen = true;
-        PhotonNetwork.CurrentRoom.IsVisible = true;
-        PhotonNetwork.LoadLevel("MainMenu");
     }
 
     private bool IsInBounds(Vector3Int voxelPosition)
@@ -1127,6 +1207,8 @@ public sealed class WorldRewardPickup : MonoBehaviour
     private ProceduralVoxelWorld world;
     private int rewardId;
     private VoxelContent content;
+    private int finderActorNumber;
+    private bool isPublic;
     private float nextCollectionRequestTime;
 
     public void Initialize(
@@ -1134,11 +1216,15 @@ public sealed class WorldRewardPickup : MonoBehaviour
         int id,
         VoxelContent content,
         Vector3 position,
-        GameObject visualPrefab)
+        GameObject visualPrefab,
+        int finderActorNumber,
+        bool isPublic)
     {
         world = owningWorld;
         rewardId = id;
         this.content = content;
+        this.finderActorNumber = finderActorNumber;
+        this.isPublic = isPublic;
         transform.position = position;
 
         if (visualPrefab != null)
@@ -1171,7 +1257,7 @@ public sealed class WorldRewardPickup : MonoBehaviour
 
             Renderer visualRenderer = visual.GetComponent<Renderer>();
             visualRenderer.material.color =
-                content == VoxelContent.Potion ? new Color(0.2f, 0.9f, 0.3f) : new Color(0.1f, 0.8f, 1f);
+                content == VoxelContent.Water ? new Color(0.2f, 0.9f, 0.3f) : new Color(0.1f, 0.8f, 1f);
         }
     }
 
@@ -1183,6 +1269,11 @@ public sealed class WorldRewardPickup : MonoBehaviour
         }
 
         if (content == VoxelContent.MagicOrb && PlayerStats.LocalPlayer.HasUnlimitedResources)
+        {
+            return;
+        }
+
+        if (!CanLocalPlayerCollect())
         {
             return;
         }
@@ -1210,6 +1301,12 @@ public sealed class WorldRewardPickup : MonoBehaviour
 
         nextCollectionRequestTime = Time.time + CollectionRequestRetryInterval;
         world.RequestCollectReward(rewardId);
+    }
+
+    private bool CanLocalPlayerCollect()
+    {
+        return isPublic || (PhotonNetwork.LocalPlayer != null &&
+            PhotonNetwork.LocalPlayer.ActorNumber == finderActorNumber);
     }
 }
 

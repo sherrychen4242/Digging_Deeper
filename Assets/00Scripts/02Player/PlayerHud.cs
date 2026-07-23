@@ -1,19 +1,20 @@
 using TMPro;
 using UnityEngine;
+using UnityEngine.Serialization;
 
 public sealed class PlayerHud : MonoBehaviour
 {
     [SerializeField] private GameObject hudRoot;
     [SerializeField] private TMP_Text healthText;
     [SerializeField] private TMP_Text energyText;
-    [SerializeField] private TMP_Text diamondsText;
-    [SerializeField] private TMP_Text potionsText;
+    [SerializeField, FormerlySerializedAs("diamondsText")] private TMP_Text crystalsText;
+    [SerializeField, FormerlySerializedAs("potionsText")] private TMP_Text waterText;
 
     private PlayerStats playerStats;
 
     private void Awake()
     {
-        CreatePotionTextWhenNeeded();
+        CreateWaterTextWhenNeeded();
     }
 
     private void Update()
@@ -71,14 +72,14 @@ public sealed class PlayerHud : MonoBehaviour
             energyText.text = $"Energy: {stats.Energy}";
         }
 
-        if (diamondsText != null)
+        if (crystalsText != null)
         {
-            diamondsText.text = $"Diamonds: {stats.Diamonds}";
+            crystalsText.text = $"Crystals: {stats.Crystals}";
         }
 
-        if (potionsText != null)
+        if (waterText != null)
         {
-            potionsText.text = $"Potions: {stats.Potions}";
+            waterText.text = $"Water: {stats.Water}";
         }
     }
 
@@ -96,35 +97,35 @@ public sealed class PlayerHud : MonoBehaviour
 
         SetTextVisible(healthText, isVisible);
         SetTextVisible(energyText, isVisible);
-        SetTextVisible(diamondsText, isVisible);
-        SetTextVisible(potionsText, isVisible);
+        SetTextVisible(crystalsText, isVisible);
+        SetTextVisible(waterText, isVisible);
     }
 
-    private void CreatePotionTextWhenNeeded()
+    private void CreateWaterTextWhenNeeded()
     {
-        if (potionsText != null || diamondsText == null || diamondsText.transform.parent == null)
+        if (waterText != null || crystalsText == null || crystalsText.transform.parent == null)
         {
             return;
         }
 
-        GameObject potionTextObject = Instantiate(
-            diamondsText.gameObject,
-            diamondsText.transform.parent);
-        potionTextObject.name = "PotionsText";
-        potionsText = potionTextObject.GetComponent<TMP_Text>();
+        GameObject waterTextObject = Instantiate(
+            crystalsText.gameObject,
+            crystalsText.transform.parent);
+        waterTextObject.name = "WaterText";
+        waterText = waterTextObject.GetComponent<TMP_Text>();
 
-        if (potionsText == null)
+        if (waterText == null)
         {
-            Destroy(potionTextObject);
+            Destroy(waterTextObject);
             return;
         }
 
-        RectTransform diamondsRectTransform = diamondsText.rectTransform;
-        RectTransform potionsRectTransform = potionsText.rectTransform;
-        float verticalOffset = Mathf.Max(40f, diamondsRectTransform.rect.height + 8f);
-        potionsRectTransform.anchoredPosition =
-            diamondsRectTransform.anchoredPosition + (Vector2.down * verticalOffset);
-        potionsText.raycastTarget = false;
+        RectTransform crystalsRectTransform = crystalsText.rectTransform;
+        RectTransform waterRectTransform = waterText.rectTransform;
+        float verticalOffset = Mathf.Max(40f, crystalsRectTransform.rect.height + 8f);
+        waterRectTransform.anchoredPosition =
+            crystalsRectTransform.anchoredPosition + (Vector2.down * verticalOffset);
+        waterText.raycastTarget = false;
     }
 
     private static void SetTextVisible(TMP_Text text, bool isVisible)

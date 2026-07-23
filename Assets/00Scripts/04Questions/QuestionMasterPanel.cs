@@ -36,8 +36,15 @@ public sealed class QuestionMasterPanel : MonoBehaviour
     private bool hasRecordedAuthority;
     private bool wasMasterClient;
 
+    public static QuestionMasterPanel Instance { get; private set; }
+    public bool IsMenuVisible =>
+        PhotonNetwork.IsMasterClient &&
+        masterControlRoot != null &&
+        masterControlRoot.activeInHierarchy;
+
     private void Start()
     {
+        Instance = this;
         UpdateAuthority();
         TryBindEvents();
         RefreshAll();
@@ -59,7 +66,12 @@ public sealed class QuestionMasterPanel : MonoBehaviour
 
     private void OnDestroy()
     {
-        ResumeMasterGameplay();
+        if (Instance == this)
+        {
+            Instance = null;
+        }
+
+        SetMasterGameplayInputBlocked(false);
         UnbindEvents();
     }
 
@@ -225,15 +237,19 @@ public sealed class QuestionMasterPanel : MonoBehaviour
     private void ApplyMasterMenuState()
     {
         UpdateCursorState();
-        UpdateMasterPauseState();
+        UpdateMasterGameplayInputState();
     }
 
     private void UpdateCursorState()
     {
-        bool shouldShowCursor =
-            PhotonNetwork.IsMasterClient &&
-            masterControlRoot != null &&
-            masterControlRoot.activeSelf;
+        if (MatchSummaryOverlay.IsSummaryVisible)
+        {
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+            return;
+        }
+
+        bool shouldShowCursor = IsMenuVisible;
 
         if (shouldShowCursor)
         {
@@ -247,25 +263,32 @@ public sealed class QuestionMasterPanel : MonoBehaviour
         }
     }
 
-    private void UpdateMasterPauseState()
+    private void UpdateMasterGameplayInputState()
     {
         if (!PhotonNetwork.IsMasterClient)
         {
             return;
         }
 
-        bool shouldPause = masterControlRoot != null && masterControlRoot.activeSelf;
-        Time.timeScale = shouldPause ? 0f : 1f;
+        bool shouldBlockInput = IsMenuVisible;
+        SetMasterGameplayInputBlocked(shouldBlockInput);
     }
 
-    private static void ResumeMasterGameplay()
+    private static void SetMasterGameplayInputBlocked(bool isBlocked)
     {
-        if (!PhotonNetwork.IsMasterClient)
+        PlayerStats localPlayer = PlayerStats.LocalPlayer;
+
+        if (localPlayer == null)
         {
             return;
         }
 
-        Time.timeScale = 1f;
+        NetworkPlayerController playerController =
+            localPlayer.GetComponent<NetworkPlayerController>();
+        playerController?.SetQuestionInputBlocked(isBlocked);
+
+        VoxelInteractor voxelInteractor = localPlayer.GetComponent<VoxelInteractor>();
+        voxelInteractor?.SetQuestionInputBlocked(isBlocked);
     }
 
     private void TryBindEvents()

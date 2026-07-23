@@ -47,6 +47,8 @@ public sealed class GardenPlotSaveData
 public sealed class GardenSaveData
 {
     public long lastUpdatedUtcTicks;
+    public int unlockedGardenSize;
+    public int gardenExpansionLevel;
     public List<GardenItemStack> seeds = new List<GardenItemStack>();
     public List<GardenItemStack> harvestedCrops = new List<GardenItemStack>();
     public List<string> preparedCropIds = new List<string>();
@@ -54,6 +56,9 @@ public sealed class GardenSaveData
 
     public void EnsureCollections()
     {
+        unlockedGardenSize = Mathf.Max(0, unlockedGardenSize);
+        gardenExpansionLevel = Mathf.Max(0, gardenExpansionLevel);
+
         if (seeds == null)
         {
             seeds = new List<GardenItemStack>();
@@ -103,6 +108,59 @@ public static class GardenPlayerProgress
         return data.preparedCropIds.ToArray();
     }
 
+    public static int GetUnlockedGardenSize(int startingGardenSize, int maximumGardenSize)
+    {
+        int minimumSize = Mathf.Max(1, startingGardenSize);
+        int maximumSize = Mathf.Max(minimumSize, maximumGardenSize);
+        GardenSaveData data = LoadData();
+        int unlockedSize = data.unlockedGardenSize <= 0
+            ? minimumSize
+            : Mathf.Clamp(data.unlockedGardenSize, minimumSize, maximumSize);
+
+        if (data.unlockedGardenSize != unlockedSize)
+        {
+            data.unlockedGardenSize = unlockedSize;
+            SaveData(data);
+        }
+
+        return unlockedSize;
+    }
+
+    public static int GetGardenExpansionLevel()
+    {
+        return LoadData().gardenExpansionLevel;
+    }
+
+    public static bool TryUnlockGardenExpansion(
+        int nextGardenSize,
+        int nextExpansionLevel,
+        int crystalCost,
+        out string message)
+    {
+        if (nextGardenSize <= 0 || nextExpansionLevel < 0 || crystalCost < 0)
+        {
+            message = "The requested garden expansion is invalid.";
+            return false;
+        }
+
+        LocalPlayerProgressSnapshot inventory = LocalPlayerProgress.GetSnapshot();
+
+        if (inventory.Crystals < crystalCost)
+        {
+            message = $"You need {crystalCost} crystals to expand the garden.";
+            return false;
+        }
+
+        LocalPlayerProgress.SaveInventory(inventory.Crystals - crystalCost, inventory.Water);
+
+        GardenSaveData data = LoadData();
+        data.unlockedGardenSize = nextGardenSize;
+        data.gardenExpansionLevel = nextExpansionLevel;
+        SaveData(data);
+        message = $"Garden expanded to {nextGardenSize} x {nextGardenSize}.";
+        return true;
+    }
+
     public static bool TryBuySeeds(GardenCropDefinition crop, int amount, out string message)
     {
         if (crop == null || !crop.HasValidId || amount <= 0)
@@ -114,15 +172,15 @@ public static class GardenPlayerProgress
         long totalCost = (long)crop.SeedCost * amount;
         LocalPlayerProgressSnapshot inventory = LocalPlayerProgress.GetSnapshot();
 
-        if (totalCost > inventory.Diamonds)
+        if (totalCost > inventory.Crystals)
         {
-            message = "Not enough diamonds.";
+            message = "Not enough crystals.";
             return false;
         }
 
         LocalPlayerProgress.SaveInventory(
-            inventory.Diamonds - (int)totalCost,
-            inventory.Potions);
+            inventory.Crystals - (int)totalCost,
+            inventory.Water);
 
         GardenSaveData data = LoadData();
         AddToStack(data.seeds, crop.CropId, amount);
@@ -156,16 +214,16 @@ public static class GardenPlayerProgress
         SaveData(data);
     }
 
-    public static bool TryUsePotion()
+    public static bool TryUseWater()
     {
         LocalPlayerProgressSnapshot inventory = LocalPlayerProgress.GetSnapshot();
 
-        if (inventory.Potions <= 0)
+        if (inventory.Water <= 0)
         {
             return false;
         }
 
-        LocalPlayerProgress.SaveInventory(inventory.Diamonds, inventory.Potions - 1);
+        LocalPlayerProgress.SaveInventory(inventory.Crystals, inventory.Water - 1);
         return true;
     }
 

@@ -75,6 +75,7 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         // When the Master Client loads a scene through PhotonNetwork.LoadLevel,
         // every other player in the room will load the same scene.
         PhotonNetwork.AutomaticallySyncScene = true;
+        PhotonNetwork.MinimalTimeScaleToDispatchInFixedUpdate = 0f;
         Time.timeScale = 1f;
         QuestionBankService.EnsureInstance();
         GardenCropCatalogResolver.RegisterCatalog(gardenCropCatalog);

@@ -17,9 +17,12 @@ public enum GardenInteractionMode
 [DisallowMultipleComponent]
 public sealed class GardenGameManager : MonoBehaviour
 {
-    [Header("50 x 50 Garden Grid")]
-    [SerializeField, Min(1)] private int gridWidth = 50;
-    [SerializeField, Min(1)] private int gridDepth = 50;
+    [Header("Expandable Garden Grid")]
+    [SerializeField, Min(1)] private int startingGardenSize = 10;
+    [SerializeField, Min(1)] private int maximumGardenSize = 20;
+    [SerializeField, Min(1)] private int expansionSizeStep = 2;
+    [SerializeField, Min(0)] private int firstExpansionCrystalCost = 50;
+    [SerializeField, Min(1f)] private float expansionCostMultiplier = 1.5f;
     [SerializeField, Min(0.1f)] private float cellSize = 1f;
     [SerializeField, Min(0.05f)] private float fallbackCubeHeight = 0.35f;
     [SerializeField] private GameObject earthCubePrefab;
@@ -28,6 +31,8 @@ public sealed class GardenGameManager : MonoBehaviour
     [Header("Crops")]
     [SerializeField] private GardenCropCatalog cropCatalog;
     [SerializeField] private GameObject waterBarPrefab;
+    [SerializeField, Range(0.05f, 1f)] private float minimumPlantScale = 0.35f;
+    [SerializeField, Min(0.1f)] private float cropStatusLabelHeight = 1.8f;
 
     [Header("Real-Time Watering")]
     [SerializeField, Min(0f)] private float waterLossPercentPerRealDay = 10f;
@@ -38,12 +43,22 @@ public sealed class GardenGameManager : MonoBehaviour
     [SerializeField] private Light gardenLight;
     [SerializeField] private string mainMenuSceneName = "MainMenu";
 
+    [Header("Garden Player")]
+    [SerializeField] private GameObject gardenPlayerPrefab;
+    [SerializeField] private Transform gardenPlayerSpawnPoint;
+    [SerializeField, Min(0.1f)] private float gardenPlayerMoveSpeed = 4f;
+    [SerializeField, Min(0.1f)] private float gardenInteractionDistance = 3f;
+    [SerializeField] private Vector3 gardenCameraOffset = new Vector3(0f, 6.5f, -8f);
+    [SerializeField, Min(0f)] private float gardenPlayerBoundaryPadding = 0.35f;
+
     [Header("Optional Manual UI")]
     [SerializeField] private Button plowButton;
     [SerializeField] private Button waterButton;
     [SerializeField] private Button harvestButton;
+    [SerializeField] private Button expandGardenButton;
     [SerializeField] private Button returnButton;
     [SerializeField] private TMP_Text resourcesText;
+    [SerializeField] private TMP_Text gardenSizeText;
     [SerializeField] private TMP_Text statusText;
     [SerializeField] private Transform shopButtonContainer;
     [SerializeField] private Button shopButtonPrefab;
@@ -55,33 +70,59 @@ public sealed class GardenGameManager : MonoBehaviour
     private readonly List<GameObject> generatedUiObjects = new List<GameObject>();
     private readonly Dictionary<string, Material> fallbackPlantMaterials =
         new Dictionary<string, Material>();
+    private readonly RaycastHit[] plotRaycastHits = new RaycastHit[16];
 
     private GardenPlotCell[,] plotCells;
+    private Transform gridRoot;
     private Material fallbackEarthMaterial;
     private Material fallbackPlowedEarthMaterial;
     private Material fallbackWaterBackgroundMaterial;
     private Material fallbackWaterFillMaterial;
+    private Material fallbackGardenPlayerMaterial;
+    private Material fallbackHoverHighlightMaterial;
+    private Material fallbackFocusedHighlightMaterial;
     private GardenInteractionMode interactionMode = GardenInteractionMode.Plow;
     private string selectedCropId;
     private Vector2Int? selectedPlotCoordinate;
     private float nextStateRefreshTime;
+    private int gridWidth;
+    private int gridDepth;
+    private int currentGardenSize;
+    private int currentExpansionLevel;
+    private GardenLocalPlayerController gardenPlayerController;
+    private GardenPlotCell hoveredPlotCell;
 
     public IReadOnlyList<GardenCropDefinition> Crops =>
         GardenCropCatalogResolver.GetCrops(cropCatalog);
 
     private void Awake()
     {
-        gridWidth = Mathf.Max(1, gridWidth);
-        gridDepth = Mathf.Max(1, gridDepth);
+        startingGardenSize = Mathf.Max(1, startingGardenSize);
+        maximumGardenSize = Mathf.Max(startingGardenSize, maximumGardenSize);
+        expansionSizeStep = Mathf.Max(1, expansionSizeStep);
+        firstExpansionCrystalCost = Mathf.Max(0, firstExpansionCrystalCost);
+        expansionCostMultiplier = Mathf.Max(1f, expansionCostMultiplier);
         cellSize = Mathf.Max(0.1f, cellSize);
         fallbackCubeHeight = Mathf.Max(0.05f, fallbackCubeHeight);
+        minimumPlantScale = Mathf.Clamp(minimumPlantScale, 0.05f, 1f);
+        cropStatusLabelHeight = Mathf.Max(0.1f, cropStatusLabelHeight);
         waterLossPercentPerRealDay = Mathf.Max(0f, waterLossPercentPerRealDay);
+        gardenPlayerMoveSpeed = Mathf.Max(0.1f, gardenPlayerMoveSpeed);
+        gardenInteractionDistance = Mathf.Max(0.1f, gardenInteractionDistance);
+        gardenPlayerBoundaryPadding = Mathf.Max(0f, gardenPlayerBoundaryPadding);
 
         GardenCropCatalogResolver.RegisterCatalog(cropCatalog);
         CreateFallbackMaterials();
         EnsureCameraAndLighting();
+        currentGardenSize = GardenPlayerProgress.GetUnlockedGardenSize(
+            startingGardenSize,
+            maximumGardenSize);
+        currentExpansionLevel = GardenPlayerProgress.GetGardenExpansionLevel();
+        gridWidth = currentGardenSize;
+        gridDepth = currentGardenSize;
         LoadPersistedPlots();
         BuildGrid();
+        EnsureLocalPlayer();
         EnsureUi();
         BindUi();
         RebuildDynamicUi();
@@ -91,6 +132,7 @@ public sealed class GardenGameManager : MonoBehaviour
 
     private void Update()
     {
+        UpdateHoveredPlot();
         HandlePlotClick();
 
         if (Time.unscaledTime < nextStateRefreshTime)
@@ -121,6 +163,9 @@ public sealed class GardenGameManager : MonoBehaviour
         DestroyMaterial(fallbackPlowedEarthMaterial);
         DestroyMaterial(fallbackWaterBackgroundMaterial);
         DestroyMaterial(fallbackWaterFillMaterial);
+        DestroyMaterial(fallbackGardenPlayerMaterial);
+        DestroyMaterial(fallbackHoverHighlightMaterial);
+        DestroyMaterial(fallbackFocusedHighlightMaterial);
 
         foreach (Material material in fallbackPlantMaterials.Values)
         {
@@ -139,7 +184,7 @@ public sealed class GardenGameManager : MonoBehaviour
     {
         interactionMode = GardenInteractionMode.Water;
         selectedCropId = null;
-        SetStatus("Water selected. Click a planted crop to spend one potion and fill its water bar.");
+        SetStatus("Water selected. Click a planted crop to spend one water and fill its water bar.");
     }
 
     public void SelectHarvest()
@@ -180,6 +225,41 @@ public sealed class GardenGameManager : MonoBehaviour
             RefreshUi();
         }
 
+        SetStatus(message);
+    }
+
+    public void ExpandGarden()
+    {
+        if (currentGardenSize >= maximumGardenSize)
+        {
+            SetStatus("The garden is already fully expanded.");
+            return;
+        }
+
+        int nextGardenSize = Mathf.Min(
+            maximumGardenSize,
+            currentGardenSize + expansionSizeStep);
+        int crystalCost = GetNextExpansionCrystalCost();
+
+        if (!GardenPlayerProgress.TryUnlockGardenExpansion(
+                nextGardenSize,
+                currentExpansionLevel + 1,
+                crystalCost,
+                out string message))
+        {
+            SetStatus(message);
+            return;
+        }
+
+        currentGardenSize = nextGardenSize;
+        currentExpansionLevel++;
+        gridWidth = currentGardenSize;
+        gridDepth = currentGardenSize;
+        selectedPlotCoordinate = null;
+        hoveredPlotCell = null;
+        BuildGrid();
+        ConfigureGardenPlayer(false);
+        RefreshUi();
         SetStatus(message);
     }
 
@@ -224,12 +304,87 @@ public sealed class GardenGameManager : MonoBehaviour
         }
     }
 
+    private void EnsureLocalPlayer()
+    {
+        gardenPlayerController = FindFirstObjectByType<GardenLocalPlayerController>();
+        bool shouldPlaceAtSpawn = gardenPlayerController == null;
+
+        if (gardenPlayerController == null)
+        {
+            GameObject playerObject = gardenPlayerPrefab != null
+                ? Instantiate(gardenPlayerPrefab)
+                : CreateFallbackGardenPlayer();
+            gardenPlayerController = playerObject.GetComponent<GardenLocalPlayerController>();
+
+            if (gardenPlayerController == null)
+            {
+                gardenPlayerController = playerObject.AddComponent<GardenLocalPlayerController>();
+            }
+        }
+
+        ConfigureGardenPlayer(shouldPlaceAtSpawn);
+    }
+
+    private GameObject CreateFallbackGardenPlayer()
+    {
+        GameObject playerObject = new GameObject("Garden Player");
+        CharacterController characterController = playerObject.AddComponent<CharacterController>();
+        characterController.center = Vector3.up * 0.9f;
+        characterController.height = 1.8f;
+        characterController.radius = 0.35f;
+
+        GameObject visual = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+        visual.name = "Garden Player Placeholder";
+        visual.transform.SetParent(playerObject.transform, false);
+        visual.transform.localPosition = Vector3.up * 0.9f;
+        visual.transform.localScale = new Vector3(0.7f, 0.9f, 0.7f);
+        Destroy(visual.GetComponent<Collider>());
+
+        Renderer renderer = visual.GetComponent<Renderer>();
+
+        if (renderer != null)
+        {
+            fallbackGardenPlayerMaterial = CreateMaterial(new Color(0.16f, 0.48f, 0.78f));
+            renderer.sharedMaterial = fallbackGardenPlayerMaterial;
+        }
+
+        return playerObject;
+    }
+
+    private void ConfigureGardenPlayer(bool shouldPlaceAtSpawn)
+    {
+        if (gardenPlayerController == null)
+        {
+            return;
+        }
+
+        float halfWidth = (gridWidth - 1) * cellSize * 0.5f + gardenPlayerBoundaryPadding;
+        float halfDepth = (gridDepth - 1) * cellSize * 0.5f + gardenPlayerBoundaryPadding;
+        gardenPlayerController.Configure(
+            gardenCamera,
+            new Vector2(-halfWidth, -halfDepth),
+            new Vector2(halfWidth, halfDepth),
+            gardenPlayerMoveSpeed,
+            gardenInteractionDistance,
+            gardenCameraOffset);
+
+        if (shouldPlaceAtSpawn)
+        {
+            Vector3 spawnPosition = gardenPlayerSpawnPoint != null
+                ? gardenPlayerSpawnPoint.position
+                : new Vector3(0f, 0f, -((gridDepth - 1) * cellSize * 0.5f));
+            gardenPlayerController.Teleport(spawnPosition);
+        }
+    }
+
     private void CreateFallbackMaterials()
     {
         fallbackEarthMaterial = CreateMaterial(new Color(0.40f, 0.25f, 0.10f));
         fallbackPlowedEarthMaterial = CreateMaterial(new Color(0.25f, 0.12f, 0.05f));
         fallbackWaterBackgroundMaterial = CreateMaterial(new Color(0.06f, 0.10f, 0.15f));
         fallbackWaterFillMaterial = CreateMaterial(new Color(0.12f, 0.58f, 1f));
+        fallbackHoverHighlightMaterial = CreateMaterial(new Color(1f, 0.78f, 0.12f));
+        fallbackFocusedHighlightMaterial = CreateMaterial(new Color(0.10f, 0.86f, 0.96f));
     }
 
     private void LoadPersistedPlots()
@@ -242,9 +397,16 @@ public sealed class GardenGameManager : MonoBehaviour
 
     private void BuildGrid()
     {
+        if (gridRoot != null)
+        {
+            gridRoot.gameObject.SetActive(false);
+            Destroy(gridRoot.gameObject);
+        }
+
         plotCells = new GardenPlotCell[gridWidth, gridDepth];
-        GameObject gridRoot = new GameObject("Garden Grid");
-        gridRoot.transform.SetParent(transform, false);
+        GameObject gridRootObject = new GameObject("Garden Grid");
+        gridRootObject.transform.SetParent(transform, false);
+        gridRoot = gridRootObject.transform;
 
         for (int x = 0; x < gridWidth; x++)
         {
@@ -252,7 +414,7 @@ public sealed class GardenGameManager : MonoBehaviour
             {
                 Vector2Int coordinate = new Vector2Int(x, z);
                 GameObject cellObject = new GameObject($"Garden Plot {x}_{z}");
-                cellObject.transform.SetParent(gridRoot.transform, false);
+                cellObject.transform.SetParent(gridRootObject.transform, false);
                 cellObject.transform.localPosition = GetPlotWorldPosition(coordinate);
 
                 GardenPlotCell cell = cellObject.AddComponent<GardenPlotCell>();
@@ -265,29 +427,95 @@ public sealed class GardenGameManager : MonoBehaviour
 
     private void HandlePlotClick()
     {
-        if (!Input.GetMouseButtonDown(0) || gardenCamera == null ||
-            (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()))
+        if (!Input.GetMouseButtonDown(0))
         {
             return;
         }
 
-        Ray ray = gardenCamera.ScreenPointToRay(Input.mousePosition);
-
-        if (!Physics.Raycast(ray, out RaycastHit hit, Mathf.Infinity, ~0, QueryTriggerInteraction.Ignore))
-        {
-            return;
-        }
-
-        GardenPlotCell cell = hit.collider.GetComponentInParent<GardenPlotCell>();
+        GardenPlotCell cell = GetPlotUnderPointer();
 
         if (cell == null)
         {
             return;
         }
 
+        if (!IsWithinGardenInteractionRange(cell))
+        {
+            SetStatus($"Move closer to this plot. Interaction range: {gardenInteractionDistance:0.0}.");
+            return;
+        }
+
+        GardenPlotCell previouslySelectedCell = selectedPlotCoordinate.HasValue
+            ? GetPlotCell(selectedPlotCoordinate.Value)
+            : null;
         selectedPlotCoordinate = cell.Coordinate;
+        RefreshCellHighlight(previouslySelectedCell);
+        RefreshCellHighlight(cell);
         RefreshPlotTime();
         HandlePlotInteraction(cell);
+    }
+
+    private void UpdateHoveredPlot()
+    {
+        GardenPlotCell nextHoveredCell = GetPlotUnderPointer();
+
+        if (ReferenceEquals(hoveredPlotCell, nextHoveredCell))
+        {
+            return;
+        }
+
+        GardenPlotCell previousHoveredCell = hoveredPlotCell;
+        hoveredPlotCell = nextHoveredCell;
+        RefreshCellHighlight(previousHoveredCell);
+        RefreshCellHighlight(hoveredPlotCell);
+    }
+
+    private GardenPlotCell GetPlotUnderPointer()
+    {
+        if (gardenCamera == null ||
+            (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()))
+        {
+            return null;
+        }
+
+        Ray ray = gardenCamera.ScreenPointToRay(Input.mousePosition);
+        int hitCount = Physics.RaycastNonAlloc(
+            ray,
+            plotRaycastHits,
+            Mathf.Infinity,
+            ~0,
+            QueryTriggerInteraction.Ignore);
+        GardenPlotCell closestPlot = null;
+        float closestDistance = Mathf.Infinity;
+
+        for (int hitIndex = 0; hitIndex < hitCount; hitIndex++)
+        {
+            RaycastHit hit = plotRaycastHits[hitIndex];
+            GardenPlotCell plot = hit.collider != null
+                ? hit.collider.GetComponentInParent<GardenPlotCell>()
+                : null;
+
+            if (plot != null && hit.distance < closestDistance)
+            {
+                closestPlot = plot;
+                closestDistance = hit.distance;
+            }
+        }
+
+        return closestPlot;
+    }
+
+    private bool IsWithinGardenInteractionRange(GardenPlotCell cell)
+    {
+        if (gardenPlayerController == null || cell == null)
+        {
+            return true;
+        }
+
+        Vector3 distance = cell.transform.position - gardenPlayerController.transform.position;
+        distance.y = 0f;
+        return distance.sqrMagnitude <=
+            gardenPlayerController.InteractionDistance * gardenPlayerController.InteractionDistance;
     }
 
     private void HandlePlotInteraction(GardenPlotCell cell)
@@ -354,7 +582,7 @@ public sealed class GardenGameManager : MonoBehaviour
         RefreshCellVisual(cell);
         RebuildDynamicUi();
         RefreshUi();
-        SetStatus($"{crop.DisplayName} planted. Water it with one potion to start its timer.");
+        SetStatus($"{crop.DisplayName} planted. Water it with one water to start its timer.");
     }
 
     private void TryWater(GardenPlotCell cell, GardenPlotSaveData state)
@@ -371,9 +599,9 @@ public sealed class GardenGameManager : MonoBehaviour
             return;
         }
 
-        if (!GardenPlayerProgress.TryUsePotion())
+        if (!GardenPlayerProgress.TryUseWater())
         {
-            SetStatus("You need one potion from a game session to water this crop.");
+            SetStatus("You need one water from a game session to water this crop.");
             return;
         }
 
@@ -443,7 +671,7 @@ public sealed class GardenGameManager : MonoBehaviour
 
         foreach (GardenPlotSaveData savedPlot in savedPlots)
         {
-            if (savedPlot == null || !IsInGrid(new Vector2Int(savedPlot.x, savedPlot.z)) ||
+            if (savedPlot == null ||
                 (!savedPlot.isPlowed && string.IsNullOrWhiteSpace(savedPlot.cropId)))
             {
                 continue;
@@ -507,6 +735,7 @@ public sealed class GardenGameManager : MonoBehaviour
         if (state == null || string.IsNullOrWhiteSpace(state.cropId))
         {
             cell.ClearPlantVisual();
+            RefreshCellHighlight(cell);
             return;
         }
 
@@ -515,6 +744,7 @@ public sealed class GardenGameManager : MonoBehaviour
         if (crop == null)
         {
             cell.ClearPlantVisual();
+            RefreshCellHighlight(cell);
             return;
         }
 
@@ -524,6 +754,30 @@ public sealed class GardenGameManager : MonoBehaviour
         }
 
         cell.SetWaterPercent(state.waterPercent);
+        float growthProgress = crop.GrowthDurationSeconds <= 0f
+            ? 1f
+            : 1f - Mathf.Clamp01(state.remainingGrowthSeconds / crop.GrowthDurationSeconds);
+        cell.SetGrowthProgress(growthProgress, minimumPlantScale);
+        cell.SetCropStatus(
+            GetCropStatusLabel(crop, state),
+            gardenCamera,
+            cropStatusLabelHeight);
+        RefreshCellHighlight(cell);
+    }
+
+    private string GetCropStatusLabel(GardenCropDefinition crop, GardenPlotSaveData state)
+    {
+        if (state.remainingGrowthSeconds <= 0f)
+        {
+            return $"{crop.DisplayName}\nReady";
+        }
+
+        if (state.waterPercent <= 0f)
+        {
+            return $"{crop.DisplayName}\nNeeds Water";
+        }
+
+        return $"{crop.DisplayName}\n{FormatDuration(state.remainingGrowthSeconds)}";
     }
 
     private GameObject CreateGroundVisual(Transform parent, bool isPlowed)
@@ -591,7 +845,31 @@ public sealed class GardenGameManager : MonoBehaviour
         }
 
         GameObject waterBar = CreateWaterBarVisual(cell.transform, out Slider waterSlider, out Transform waterFill);
-        cell.SetPlantVisual(crop.CropId, plantVisual, waterBar, waterSlider, waterFill);
+        GameObject statusLabel = CreateCropStatusLabel(cell.transform, out TextMeshPro statusText);
+        cell.SetPlantVisual(
+            crop.CropId,
+            plantVisual,
+            waterBar,
+            waterSlider,
+            waterFill,
+            statusLabel,
+            statusText);
+    }
+
+    private GameObject CreateCropStatusLabel(Transform parent, out TextMeshPro statusText)
+    {
+        GameObject statusObject = new GameObject("Crop Status Label");
+        statusObject.transform.SetParent(parent, false);
+        statusObject.transform.localPosition = Vector3.up * cropStatusLabelHeight;
+        statusText = statusObject.AddComponent<TextMeshPro>();
+        statusText.font = TMP_Settings.defaultFontAsset;
+        statusText.fontSize = 2.3f;
+        statusText.alignment = TextAlignmentOptions.Center;
+        statusText.color = Color.white;
+        statusText.outlineWidth = 0.16f;
+        statusText.enableWordWrapping = false;
+        statusText.raycastTarget = false;
+        return statusObject;
     }
 
     private GameObject CreateWaterBarVisual(
@@ -634,7 +912,8 @@ public sealed class GardenGameManager : MonoBehaviour
     private void EnsureUi()
     {
         bool hasCompleteManualUi = plowButton != null && waterButton != null &&
-            harvestButton != null && returnButton != null && resourcesText != null &&
+            harvestButton != null && expandGardenButton != null && returnButton != null &&
+            resourcesText != null && gardenSizeText != null &&
             statusText != null && shopButtonContainer != null && seedButtonContainer != null;
 
         if (hasCompleteManualUi)
@@ -672,7 +951,7 @@ public sealed class GardenGameManager : MonoBehaviour
             "Garden Controls",
             canvasObject.transform,
             new Vector2(18f, -18f),
-            new Vector2(360f, 690f));
+            new Vector2(360f, 720f));
         Image panelImage = panel.gameObject.AddComponent<Image>();
         panelImage.color = new Color(0.04f, 0.13f, 0.10f, 0.9f);
 
@@ -680,13 +959,20 @@ public sealed class GardenGameManager : MonoBehaviour
             "Resources",
             panel,
             new Vector2(16f, -16f),
-            new Vector2(328f, 72f),
+            new Vector2(328f, 88f),
             23f,
+            TextAlignmentOptions.TopLeft);
+        gardenSizeText = CreateUiText(
+            "Garden Size",
+            panel,
+            new Vector2(16f, -108f),
+            new Vector2(328f, 46f),
+            18f,
             TextAlignmentOptions.TopLeft);
         statusText = CreateUiText(
             "Status",
             panel,
-            new Vector2(16f, -94f),
+            new Vector2(16f, -160f),
             new Vector2(328f, 74f),
             18f,
             TextAlignmentOptions.TopLeft);
@@ -695,51 +981,59 @@ public sealed class GardenGameManager : MonoBehaviour
             "Plow Button",
             panel,
             "Plow",
-            new Vector2(16f, -176f),
+            new Vector2(16f, -242f),
             new Vector2(100f, 38f));
         waterButton = CreateUiButton(
             "Water Button",
             panel,
             "Water",
-            new Vector2(130f, -176f),
+            new Vector2(130f, -242f),
             new Vector2(100f, 38f));
         harvestButton = CreateUiButton(
             "Harvest Button",
             panel,
             "Harvest",
-            new Vector2(244f, -176f),
+            new Vector2(244f, -242f),
             new Vector2(100f, 38f));
+        expandGardenButton = CreateUiButton(
+            "Expand Garden Button",
+            panel,
+            "Expand Garden",
+            new Vector2(16f, -288f),
+            new Vector2(328f, 38f));
         returnButton = CreateUiButton(
             "Return Button",
             panel,
             "Return",
-            new Vector2(16f, -222f),
+            new Vector2(16f, -334f),
             new Vector2(328f, 38f));
 
-        CreateUiText(
+        TMP_Text shopTitle = CreateUiText(
             "Shop Title",
             panel,
-            new Vector2(16f, -274f),
+            new Vector2(16f, -386f),
             new Vector2(328f, 26f),
             20f,
             TextAlignmentOptions.Left);
+        shopTitle.text = "Seed Shop";
         shopButtonContainer = CreateUiContainer(
             "Shop Buttons",
             panel,
-            new Vector2(16f, -302f),
+            new Vector2(16f, -414f),
             new Vector2(328f, 116f));
 
-        CreateUiText(
+        TMP_Text seedTitle = CreateUiText(
             "Seeds Title",
             panel,
-            new Vector2(16f, -430f),
+            new Vector2(16f, -542f),
             new Vector2(328f, 26f),
             20f,
             TextAlignmentOptions.Left);
+        seedTitle.text = "Seeds";
         seedButtonContainer = CreateUiContainer(
             "Seed Buttons",
             panel,
-            new Vector2(16f, -458f),
+            new Vector2(16f, -570f),
             new Vector2(328f, 116f));
     }
 
@@ -748,6 +1042,7 @@ public sealed class GardenGameManager : MonoBehaviour
         plowButton.onClick.AddListener(SelectPlow);
         waterButton.onClick.AddListener(SelectWater);
         harvestButton.onClick.AddListener(SelectHarvest);
+        expandGardenButton.onClick.AddListener(ExpandGarden);
         returnButton.onClick.AddListener(ReturnToMainMenu);
     }
 
@@ -850,18 +1145,39 @@ public sealed class GardenGameManager : MonoBehaviour
 
     private void RefreshUi()
     {
-        if (resourcesText == null)
-        {
-            return;
-        }
-
         LocalPlayerProgressSnapshot inventory = LocalPlayerProgress.GetSnapshot();
         IReadOnlyList<string> preparedCrops = GardenPlayerProgress.GetPreparedCropIds();
         string preparedText = preparedCrops.Count == 0
             ? "None"
             : string.Join(", ", preparedCrops);
-        resourcesText.text =
-            $"Diamonds: {inventory.Diamonds}\nPotions: {inventory.Potions}\nPrepared: {preparedText}";
+
+        if (resourcesText != null)
+        {
+            resourcesText.text =
+                $"Crystals: {inventory.Crystals}\nWater: {inventory.Water}\nPrepared: {preparedText}";
+        }
+
+        bool isFullyExpanded = currentGardenSize >= maximumGardenSize;
+
+        if (gardenSizeText != null)
+        {
+            gardenSizeText.text = isFullyExpanded
+                ? $"Garden: {currentGardenSize} x {currentGardenSize} (Fully Expanded)"
+                : $"Garden: {currentGardenSize} x {currentGardenSize}\nNext expansion: {GetNextExpansionCrystalCost()} Crystals";
+        }
+
+        if (expandGardenButton != null)
+        {
+            expandGardenButton.interactable = !isFullyExpanded;
+            TMP_Text buttonText = expandGardenButton.GetComponentInChildren<TMP_Text>(true);
+
+            if (buttonText != null)
+            {
+                buttonText.text = isFullyExpanded
+                    ? "Garden Fully Expanded"
+                    : $"Expand to {Mathf.Min(maximumGardenSize, currentGardenSize + expansionSizeStep)} x {Mathf.Min(maximumGardenSize, currentGardenSize + expansionSizeStep)} ({GetNextExpansionCrystalCost()} Crystals)";
+            }
+        }
     }
 
     private void RefreshSelectedPlotStatus()
@@ -920,10 +1236,42 @@ public sealed class GardenGameManager : MonoBehaviour
         return state;
     }
 
+    private GardenPlotCell GetPlotCell(Vector2Int coordinate)
+    {
+        return plotCells != null && IsInGrid(coordinate)
+            ? plotCells[coordinate.x, coordinate.y]
+            : null;
+    }
+
+    private void RefreshCellHighlight(GardenPlotCell cell)
+    {
+        if (cell == null)
+        {
+            return;
+        }
+
+        bool isFocused = selectedPlotCoordinate.HasValue &&
+            selectedPlotCoordinate.Value == cell.Coordinate;
+        cell.SetHighlightState(
+            ReferenceEquals(cell, hoveredPlotCell),
+            isFocused,
+            fallbackHoverHighlightMaterial,
+            fallbackFocusedHighlightMaterial,
+            cellSize);
+    }
+
     private bool IsInGrid(Vector2Int coordinate)
     {
         return coordinate.x >= 0 && coordinate.x < gridWidth &&
             coordinate.y >= 0 && coordinate.y < gridDepth;
+    }
+
+    private int GetNextExpansionCrystalCost()
+    {
+        double scaledCost = firstExpansionCrystalCost * Math.Pow(
+            expansionCostMultiplier,
+            currentExpansionLevel);
+        return Mathf.Max(0, (int)Math.Ceiling(scaledCost));
     }
 
     private Material GetFallbackPlantMaterial(GardenCropDefinition crop)
@@ -1059,7 +1407,12 @@ public sealed class GardenGameManager : MonoBehaviour
             return $"{(int)duration.TotalHours}h {duration.Minutes}m";
         }
 
-        return $"{Mathf.Max(1, duration.Minutes)}m";
+        if (duration.TotalMinutes >= 1d)
+        {
+            return $"{Mathf.CeilToInt((float)duration.TotalMinutes)}m";
+        }
+
+        return $"{Mathf.Max(1, Mathf.CeilToInt((float)duration.TotalSeconds))}s";
     }
 }
 
@@ -1075,6 +1428,11 @@ public sealed class GardenPlotCell : MonoBehaviour
     private GameObject waterBarVisual;
     private Slider waterSlider;
     private Transform fallbackWaterFill;
+    private GameObject cropStatusVisual;
+    private TextMeshPro cropStatusText;
+    private Vector3 plantBaseScale;
+    private GameObject hoverHighlightVisual;
+    private GameObject focusedHighlightVisual;
 
     public void Initialize(Vector2Int coordinate)
     {
@@ -1102,7 +1460,9 @@ public sealed class GardenPlotCell : MonoBehaviour
         GameObject newPlantVisual,
         GameObject newWaterBarVisual,
         Slider newWaterSlider,
-        Transform newFallbackWaterFill)
+        Transform newFallbackWaterFill,
+        GameObject newCropStatusVisual,
+        TextMeshPro newCropStatusText)
     {
         ClearPlantVisual();
         plantedCropId = cropId;
@@ -1110,6 +1470,9 @@ public sealed class GardenPlotCell : MonoBehaviour
         waterBarVisual = newWaterBarVisual;
         waterSlider = newWaterSlider;
         fallbackWaterFill = newFallbackWaterFill;
+        cropStatusVisual = newCropStatusVisual;
+        cropStatusText = newCropStatusText;
+        plantBaseScale = newPlantVisual != null ? newPlantVisual.transform.localScale : Vector3.one;
     }
 
     public void SetWaterPercent(float waterPercent)
@@ -1135,6 +1498,80 @@ public sealed class GardenPlotCell : MonoBehaviour
         }
     }
 
+    public void SetGrowthProgress(float growthProgress, float minimumScale)
+    {
+        if (plantVisual == null)
+        {
+            return;
+        }
+
+        float scale = Mathf.Lerp(
+            Mathf.Clamp(minimumScale, 0.05f, 1f),
+            1f,
+            Mathf.Clamp01(growthProgress));
+        plantVisual.transform.localScale = plantBaseScale * scale;
+    }
+
+    public void SetCropStatus(string status, Camera camera, float labelHeight)
+    {
+        if (cropStatusVisual == null || cropStatusText == null)
+        {
+            return;
+        }
+
+        cropStatusVisual.transform.localPosition = Vector3.up * Mathf.Max(0.1f, labelHeight);
+        cropStatusText.text = status;
+
+        if (camera == null)
+        {
+            return;
+        }
+
+        Vector3 directionToCamera =
+            camera.transform.position - cropStatusVisual.transform.position;
+
+        if (directionToCamera.sqrMagnitude > Mathf.Epsilon)
+        {
+            cropStatusVisual.transform.rotation = Quaternion.LookRotation(directionToCamera, Vector3.up);
+        }
+    }
+
+    public void SetHighlightState(
+        bool isHovered,
+        bool isFocused,
+        Material hoverMaterial,
+        Material focusedMaterial,
+        float cellSize)
+    {
+        bool shouldShowHover = isHovered && !isFocused;
+
+        if (shouldShowHover && hoverHighlightVisual == null)
+        {
+            hoverHighlightVisual = CreateHighlightVisual(
+                "Hover Highlight",
+                hoverMaterial,
+                cellSize);
+        }
+
+        if (isFocused && focusedHighlightVisual == null)
+        {
+            focusedHighlightVisual = CreateHighlightVisual(
+                "Focused Highlight",
+                focusedMaterial,
+                cellSize);
+        }
+
+        if (focusedHighlightVisual != null)
+        {
+            focusedHighlightVisual.SetActive(isFocused);
+        }
+
+        if (hoverHighlightVisual != null)
+        {
+            hoverHighlightVisual.SetActive(shouldShowHover);
+        }
+    }
+
     public void ClearPlantVisual()
     {
         if (plantVisual != null)
@@ -1147,11 +1584,217 @@ public sealed class GardenPlotCell : MonoBehaviour
             Destroy(waterBarVisual);
         }
 
+        if (cropStatusVisual != null)
+        {
+            Destroy(cropStatusVisual);
+        }
+
         plantedCropId = null;
         plantVisual = null;
         waterBarVisual = null;
         waterSlider = null;
         fallbackWaterFill = null;
+        cropStatusVisual = null;
+        cropStatusText = null;
+        plantBaseScale = Vector3.one;
+    }
+
+    private GameObject CreateHighlightVisual(string objectName, Material material, float cellSize)
+    {
+        GameObject root = new GameObject(objectName);
+        root.transform.SetParent(transform, false);
+        float size = Mathf.Max(0.1f, cellSize);
+        float thickness = Mathf.Clamp(size * 0.06f, 0.025f, 0.08f);
+        float edgeOffset = size * 0.5f - thickness * 0.5f;
+
+        CreateHighlightEdge(root.transform, new Vector3(0f, 0.025f, edgeOffset),
+            new Vector3(size, 0.05f, thickness), material);
+        CreateHighlightEdge(root.transform, new Vector3(0f, 0.025f, -edgeOffset),
+            new Vector3(size, 0.05f, thickness), material);
+        CreateHighlightEdge(root.transform, new Vector3(edgeOffset, 0.025f, 0f),
+            new Vector3(thickness, 0.05f, size), material);
+        CreateHighlightEdge(root.transform, new Vector3(-edgeOffset, 0.025f, 0f),
+            new Vector3(thickness, 0.05f, size), material);
+        root.SetActive(false);
+        return root;
+    }
+
+    private static void CreateHighlightEdge(
+        Transform parent,
+        Vector3 localPosition,
+        Vector3 localScale,
+        Material material)
+    {
+        GameObject edge = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        edge.transform.SetParent(parent, false);
+        edge.transform.localPosition = localPosition;
+        edge.transform.localScale = localScale;
+        Renderer renderer = edge.GetComponent<Renderer>();
+
+        if (renderer != null)
+        {
+            renderer.sharedMaterial = material;
+        }
+
+        Destroy(edge.GetComponent<Collider>());
+    }
+}
+
+[DisallowMultipleComponent]
+[RequireComponent(typeof(CharacterController))]
+public sealed class GardenLocalPlayerController : MonoBehaviour
+{
+    private const float Gravity = -20f;
+    private const float GroundedVerticalVelocity = -2f;
+
+    private CharacterController characterController;
+    private Camera playerCamera;
+    private Vector2 minimumPosition;
+    private Vector2 maximumPosition;
+    private Vector3 cameraOffset;
+    private float movementSpeed = 4f;
+    private float verticalVelocity;
+
+    public float InteractionDistance { get; private set; } = 3f;
+
+    private void Awake()
+    {
+        characterController = GetComponent<CharacterController>();
+    }
+
+    public void Configure(
+        Camera cameraToFollow,
+        Vector2 minimumWorldPosition,
+        Vector2 maximumWorldPosition,
+        float moveSpeed,
+        float interactionDistance,
+        Vector3 followOffset)
+    {
+        playerCamera = cameraToFollow;
+        minimumPosition = Vector2.Min(minimumWorldPosition, maximumWorldPosition);
+        maximumPosition = Vector2.Max(minimumWorldPosition, maximumWorldPosition);
+        movementSpeed = Mathf.Max(0.1f, moveSpeed);
+        InteractionDistance = Mathf.Max(0.1f, interactionDistance);
+        cameraOffset = followOffset;
+        ClampToGardenBounds();
+        UpdateCameraTransform();
+    }
+
+    public void Teleport(Vector3 worldPosition)
+    {
+        if (characterController == null)
+        {
+            transform.position = worldPosition;
+            return;
+        }
+
+        bool wasEnabled = characterController.enabled;
+        characterController.enabled = false;
+        transform.position = worldPosition;
+        verticalVelocity = 0f;
+        characterController.enabled = wasEnabled;
+        ClampToGardenBounds();
+        UpdateCameraTransform();
+    }
+
+    private void Update()
+    {
+        if (characterController == null)
+        {
+            return;
+        }
+
+        float horizontalInput = Input.GetAxisRaw("Horizontal");
+        float verticalInput = Input.GetAxisRaw("Vertical");
+        Vector3 cameraForward = playerCamera != null
+            ? Vector3.ProjectOnPlane(playerCamera.transform.forward, Vector3.up)
+            : Vector3.forward;
+
+        if (cameraForward.sqrMagnitude <= Mathf.Epsilon)
+        {
+            cameraForward = Vector3.forward;
+        }
+
+        cameraForward.Normalize();
+        Vector3 cameraRight = Vector3.Cross(Vector3.up, cameraForward).normalized;
+        Vector3 horizontalMovement = cameraRight * horizontalInput + cameraForward * verticalInput;
+        horizontalMovement = Vector3.ClampMagnitude(horizontalMovement, 1f);
+
+        if (characterController.isGrounded && verticalVelocity <= 0f)
+        {
+            verticalVelocity = GroundedVerticalVelocity;
+        }
+
+        verticalVelocity += Gravity * Time.deltaTime;
+        characterController.Move(
+            (horizontalMovement * movementSpeed + Vector3.up * verticalVelocity) * Time.deltaTime);
+
+        if (horizontalMovement.sqrMagnitude > Mathf.Epsilon)
+        {
+            transform.rotation = Quaternion.Slerp(
+                transform.rotation,
+                Quaternion.LookRotation(horizontalMovement, Vector3.up),
+                14f * Time.deltaTime);
+        }
+
+        ClampToGardenBounds();
+    }
+
+    private void LateUpdate()
+    {
+        UpdateCameraTransform();
+    }
+
+    private void ClampToGardenBounds()
+    {
+        if (characterController == null)
+        {
+            return;
+        }
+
+        float horizontalRadius = characterController.radius;
+        float minimumX = minimumPosition.x + horizontalRadius;
+        float maximumX = maximumPosition.x - horizontalRadius;
+        float minimumZ = minimumPosition.y + horizontalRadius;
+        float maximumZ = maximumPosition.y - horizontalRadius;
+        Vector3 clampedPosition = transform.position;
+        clampedPosition.x = minimumX <= maximumX
+            ? Mathf.Clamp(clampedPosition.x, minimumX, maximumX)
+            : (minimumPosition.x + maximumPosition.x) * 0.5f;
+        clampedPosition.z = minimumZ <= maximumZ
+            ? Mathf.Clamp(clampedPosition.z, minimumZ, maximumZ)
+            : (minimumPosition.y + maximumPosition.y) * 0.5f;
+
+        if ((clampedPosition - transform.position).sqrMagnitude <= Mathf.Epsilon)
+        {
+            return;
+        }
+
+        bool wasEnabled = characterController.enabled;
+        characterController.enabled = false;
+        transform.position = clampedPosition;
+        characterController.enabled = wasEnabled;
+    }
+
+    private void UpdateCameraTransform()
+    {
+        if (playerCamera == null)
+        {
+            return;
+        }
+
+        Vector3 focusPoint = transform.position + Vector3.up * 1.1f;
+        Vector3 cameraPosition = focusPoint + cameraOffset;
+        Vector3 directionToFocus = focusPoint - cameraPosition;
+
+        if (directionToFocus.sqrMagnitude <= Mathf.Epsilon)
+        {
+            return;
+        }
+
+        playerCamera.transform.SetPositionAndRotation(
+            cameraPosition,
+            Quaternion.LookRotation(directionToFocus, Vector3.up));
     }
 }
 

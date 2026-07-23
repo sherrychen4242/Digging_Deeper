@@ -19,11 +19,12 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
     private int displayedQuestionIndex = -1;
     private bool eventsBound;
     private bool isWaitingToCloseAfterAnswer;
+    private bool hasClosedQuestionAfterAnswer;
     private float hideQuestionPanelAtTime;
 
     private void Start()
     {
-        ResumeLocalGameplay();
+        SetLocalGameplayInputBlocked(false);
         SetPanelVisible(false);
         TryBindEvents();
     }
@@ -36,13 +37,23 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
             roundManager.IsCurrentQuestionExpired)
         {
             isWaitingToCloseAfterAnswer = false;
+            hasClosedQuestionAfterAnswer = false;
+            SetPanelVisible(false);
+            return;
+        }
+
+        if (hasClosedQuestionAfterAnswer)
+        {
             SetPanelVisible(false);
             return;
         }
 
         if (isWaitingToCloseAfterAnswer && Time.unscaledTime >= hideQuestionPanelAtTime)
         {
+            isWaitingToCloseAfterAnswer = false;
+            hasClosedQuestionAfterAnswer = true;
             SetPanelVisible(false);
+            PlayerStats.LocalPlayer?.RequestQuestionAnswerImmunity();
             return;
         }
 
@@ -61,7 +72,7 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
 
     private void OnDestroy()
     {
-        ResumeLocalGameplay();
+        SetLocalGameplayInputBlocked(false);
         UnbindEvents();
     }
 
@@ -157,6 +168,7 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
     {
         displayedQuestionIndex = -1;
         isWaitingToCloseAfterAnswer = false;
+        hasClosedQuestionAfterAnswer = false;
 
         if (roundManager != null && roundManager.ShouldShowQuestionForLocalPlayer)
         {
@@ -239,6 +251,7 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
         }
 
         isWaitingToCloseAfterAnswer = false;
+        hasClosedQuestionAfterAnswer = false;
         SetOptionButtonsInteractable(!roundManager.HasSubmittedLocalAnswer);
         SetPanelVisible(true);
     }
@@ -250,32 +263,40 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
             questionPanel.SetActive(isVisible);
         }
 
-        if (PhotonNetwork.IsMasterClient)
-        {
-            return;
-        }
+        SetLocalGameplayInputBlocked(isVisible);
 
         if (isVisible)
         {
-            PauseLocalGameplay();
             EnsureQuestionCursorVisible();
         }
-        else
+        else if (!IsMasterMenuVisible() && !MatchSummaryOverlay.IsSummaryVisible)
         {
-            ResumeLocalGameplay();
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
         }
     }
 
-    private static void PauseLocalGameplay()
+    private static bool IsMasterMenuVisible()
     {
-        Time.timeScale = 0f;
+        QuestionMasterPanel masterPanel = QuestionMasterPanel.Instance;
+        return masterPanel != null && masterPanel.IsMenuVisible;
     }
 
-    private static void ResumeLocalGameplay()
+    private static void SetLocalGameplayInputBlocked(bool isBlocked)
     {
-        Time.timeScale = 1f;
+        PlayerStats localPlayer = PlayerStats.LocalPlayer;
+
+        if (localPlayer == null)
+        {
+            return;
+        }
+
+        NetworkPlayerController playerController =
+            localPlayer.GetComponent<NetworkPlayerController>();
+        playerController?.SetQuestionInputBlocked(isBlocked);
+
+        VoxelInteractor voxelInteractor = localPlayer.GetComponent<VoxelInteractor>();
+        voxelInteractor?.SetQuestionInputBlocked(isBlocked);
     }
 
     private static void EnsureQuestionCursorVisible()

@@ -1892,7 +1892,7 @@ MonoBehaviour:
   maximumDestroyDistance: 5
   pickupDistance: 2
   pickupMagnetDistance: 3
-  pickupMagnetMoveSpeed: 0.5
+  pickupMagnetMoveSpeed: 2
   spawnHeightAboveGround: 2.5
   monsterMoveSpeed: 2
   monsterAttackDistance: 1.25

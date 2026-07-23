@@ -35,6 +35,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
     private int jumpsUsed;
     private float cameraPitch;
     private float gardenMovementSpeedMultiplier = 1f;
+    private bool isQuestionInputBlocked;
     private Transform nameTagTransform;
     private TextMeshPro nameTagText;
 
@@ -64,7 +65,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
 
     private void Start()
     {
-        if (!photonView.IsMine)
+        if (!photonView.IsMine || isQuestionInputBlocked)
         {
             return;
         }
@@ -100,10 +101,15 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
             return;
         }
 
+        if (isQuestionInputBlocked)
+        {
+            return;
+        }
+
         if (playerStats != null &&
             (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1)))
         {
-            playerStats.RequestUsePotion();
+            playerStats.RequestUseWater();
         }
 
         RotatePlayer();
@@ -212,6 +218,11 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
     public void SetGardenMovementSpeedMultiplier(float multiplier)
     {
         gardenMovementSpeedMultiplier = Mathf.Max(0f, multiplier);
+    }
+
+    public void SetQuestionInputBlocked(bool isBlocked)
+    {
+        isQuestionInputBlocked = isBlocked;
     }
 
     private void DisableLocalComponents()

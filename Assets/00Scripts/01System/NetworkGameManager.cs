@@ -2,10 +2,12 @@ using System.Collections;
 using Photon.Pun;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using Hashtable = ExitGames.Client.Photon.Hashtable;
 
 public sealed class NetworkGameManager : MonoBehaviourPunCallbacks
 {
     public static NetworkGameManager Instance { get; private set; }
+    public const string SummaryReturnSequencePropertyKey = "SummaryReturnSequence";
 
     [Header("Player Spawning")]
     [SerializeField] private string playerPrefabName = "NetworkPlayer";
@@ -14,10 +16,16 @@ public sealed class NetworkGameManager : MonoBehaviourPunCallbacks
     private GameObject localPlayer;
     private ProceduralVoxelWorld proceduralWorld;
     private QuestionRoundManager questionRoundManager;
+    private int observedSummaryReturnSequence;
+    private bool hasObservedSummaryReturnSequence;
+    private bool isReturningToLobby;
 
     private void Awake()
     {
+        PhotonNetwork.AutomaticallySyncScene = true;
+        PhotonNetwork.MinimalTimeScaleToDispatchInFixedUpdate = 0f;
         Instance = this;
+        RecordCurrentSummaryReturnSequence();
     }
 
     private void OnDestroy()
@@ -40,8 +48,69 @@ public sealed class NetworkGameManager : MonoBehaviourPunCallbacks
             return;
         }
 
+        RecordCurrentSummaryReturnSequence();
         EnsureQuestionRoundManager();
         StartCoroutine(GenerateWorldAndSpawnPlayer());
+    }
+
+    public static bool RequestSummaryReturnToLobby()
+    {
+        if (!PhotonNetwork.InRoom || !PhotonNetwork.IsMasterClient ||
+            PhotonNetwork.CurrentRoom == null)
+        {
+            return false;
+        }
+
+        int nextSequence = GetCurrentSummaryReturnSequence() + 1;
+        PhotonNetwork.CurrentRoom.IsOpen = true;
+        PhotonNetwork.CurrentRoom.IsVisible = true;
+        PhotonNetwork.CurrentRoom.SetCustomProperties(new Hashtable
+        {
+            { SummaryReturnSequencePropertyKey, nextSequence }
+        });
+        Time.timeScale = 1f;
+        PhotonNetwork.LoadLevel("MainMenu");
+        return true;
+    }
+
+    public override void OnRoomPropertiesUpdate(Hashtable propertiesThatChanged)
+    {
+        if (!propertiesThatChanged.TryGetValue(
+                SummaryReturnSequencePropertyKey,
+                out object sequenceValue) ||
+            sequenceValue is not int sequence)
+        {
+            return;
+        }
+
+        HandleSummaryReturnSequence(sequence);
+    }
+
+    private void Update()
+    {
+        if (!isReturningToLobby && PhotonNetwork.InRoom &&
+            PhotonNetwork.CurrentRoom != null)
+        {
+            HandleSummaryReturnSequence(GetCurrentSummaryReturnSequence());
+        }
+    }
+
+    private void HandleSummaryReturnSequence(int sequence)
+    {
+        if (!hasObservedSummaryReturnSequence)
+        {
+            observedSummaryReturnSequence = sequence;
+            hasObservedSummaryReturnSequence = true;
+            return;
+        }
+
+        if (sequence <= observedSummaryReturnSequence)
+        {
+            return;
+        }
+
+        observedSummaryReturnSequence = sequence;
+        ReturnToLobbyRoom();
     }
 
     public void LeaveGame()
@@ -61,8 +130,62 @@ public sealed class NetworkGameManager : MonoBehaviourPunCallbacks
         SceneManager.LoadScene("MainMenu");
     }
 
+    private void RecordCurrentSummaryReturnSequence()
+    {
+        if (!PhotonNetwork.InRoom || PhotonNetwork.CurrentRoom == null)
+        {
+            return;
+        }
+
+        observedSummaryReturnSequence = GetCurrentSummaryReturnSequence();
+        hasObservedSummaryReturnSequence = true;
+    }
+
+    private static int GetCurrentSummaryReturnSequence()
+    {
+        return PhotonNetwork.CurrentRoom != null &&
+            PhotonNetwork.CurrentRoom.CustomProperties.TryGetValue(
+                SummaryReturnSequencePropertyKey,
+                out object sequenceValue) &&
+            sequenceValue is int sequence
+            ? Mathf.Max(0, sequence)
+            : 0;
+    }
+
+    private void ReturnToLobbyRoom()
+    {
+        if (isReturningToLobby)
+        {
+            return;
+        }
+
+        isReturningToLobby = true;
+        Time.timeScale = 1f;
+        SceneManager.LoadScene("MainMenu");
+    }
+
     public Vector3 GetRandomRespawnPosition(Vector3 fallbackPosition)
     {
+        if (proceduralWorld != null)
+        {
+            if (spawnPoints != null && spawnPoints.Length > 0)
+            {
+                int firstIndex = Random.Range(0, spawnPoints.Length);
+
+                for (int offset = 0; offset < spawnPoints.Length; offset++)
+                {
+                    Transform spawnPoint = spawnPoints[(firstIndex + offset) % spawnPoints.Length];
+
+                    if (spawnPoint != null)
+                    {
+                        return proceduralWorld.GetSafeSpawnPosition(spawnPoint.position);
+                    }
+                }
+            }
+
+            return proceduralWorld.GetSafeSpawnPosition(fallbackPosition);
+        }
+
         if (spawnPoints != null && spawnPoints.Length > 0)
         {
             int firstIndex = Random.Range(0, spawnPoints.Length);
@@ -76,11 +199,6 @@ public sealed class NetworkGameManager : MonoBehaviourPunCallbacks
                     return spawnPoint.position;
                 }
             }
-        }
-
-        if (proceduralWorld != null)
-        {
-            return proceduralWorld.GetSafeSpawnPosition(fallbackPosition);
         }
 
         return fallbackPosition + (Vector3.up * 2f);
@@ -103,7 +221,9 @@ public sealed class NetworkGameManager : MonoBehaviourPunCallbacks
         int spawnIndex = GetRandomizedSpawnIndex();
 
         Transform selectedSpawnPoint = spawnPoints[spawnIndex];
-        Vector3 spawnPosition = selectedSpawnPoint.position;
+        Vector3 spawnPosition = proceduralWorld != null
+            ? proceduralWorld.GetSafeSpawnPosition(selectedSpawnPoint.position)
+            : selectedSpawnPoint.position;
 
         localPlayer = PhotonNetwork.Instantiate(
             playerPrefabName,

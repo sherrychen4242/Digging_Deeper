@@ -1,74 +1,90 @@
 # Garden Setup
 
-The project now includes `Garden` in Build Settings. Opening it from the Main Menu creates a playable 50 by 50 garden even when no scene objects, UI, or prefabs have been assigned.
+`Garden` is in Build Settings and can run from its otherwise blank scene. It begins as a personal 10 x 10 garden and persists both crop data and unlocked land locally. The runtime supplies practical fallbacks when scene references are omitted, so the Garden remains playable while art and UI are being assembled.
 
-## 1. Create a configurable Garden Manager
+## 1. Configure The Garden Manager
 
 1. Open `Assets/Scenes/Garden.unity`.
-2. Create an empty GameObject named `Garden Manager`.
-3. Add the `GardenGameManager` component.
-4. Leave the Grid Width and Grid Depth at `50` for the requested 50 by 50 platform.
-5. Assign `Earth Cube Prefab` and `Plowed Ground Cube Prefab` if you have them. Use one-unit prefabs with colliders. The manager instantiates the plowed prefab only after a plot is plowed.
-6. Optionally assign a Camera, Directional Light, and a world-space water-bar prefab. A water-bar prefab can contain a `Slider`; its value is updated automatically.
+2. Create an empty GameObject named `Garden Manager` and add `GardenGameManager`. This is optional: the scene bootstrap creates one when no manager exists.
+3. Set `Starting Garden Size` to `10` and `Maximum Garden Size` to `20`.
+4. Set `Expansion Size Step` to `2`, `First Expansion Crystal Cost` to `50`, and `Expansion Cost Multiplier` to `1.5` for the default five upgrades: 10, 12, 14, 16, 18, and 20.
+5. Assign `Earth Cube Prefab` and `Plowed Ground Cube Prefab` when custom ground is available. Each should be one cell wide and have a collider.
+6. Optionally assign `Water Bar Prefab`, `Garden Camera`, and `Garden Light`. A water-bar prefab may contain a world-space `Slider`; its value is updated automatically.
 
-When an object is not assigned, the manager creates a practical fallback: brown cube ground, darker plowed ground, colored capsule crops, blue world-space water bars, a camera, a light, and a UI panel. A manually placed `GardenGameManager` prevents the runtime bootstrap from creating a second manager.
+The manager records the unlocked size and expansion level with the same Garden save as plots, seeds, and harvested crops. An upgrade spends local `Crystals`, increases the next price by the configured multiplier, rebuilds the visible grid, and preserves every saved plot.
 
-## 2. Configure Crop Data
+## 2. Configure The Local Garden Player
+
+1. Optionally assign a `Garden Player Prefab` with a `GardenLocalPlayerController` and `CharacterController` on its root.
+2. Optionally assign a `Garden Player Spawn Point` Transform.
+3. Tune `Garden Player Move Speed`, `Garden Interaction Distance`, `Garden Camera Offset`, and `Garden Player Boundary Padding` on the manager.
+
+Without a prefab, the manager creates a blue capsule with a `CharacterController`. Use WASD or the configured Horizontal and Vertical axes to move. The Garden camera follows the local player, movement is clamped to unlocked land, and plot actions only work within the configured interaction distance.
+
+Hovering a plot draws a gold border. Clicking a reachable plot gives it a cyan focus border. Crop labels face the player camera and show `Needs Water`, a live countdown, or `Ready`; plant visuals scale from `Minimum Plant Scale` to full size as their growth timers progress.
+
+## 3. Configure Crop Data
 
 1. Create a catalog with `Assets > Create > Digging Deeper > Garden > Crop Catalog`.
 2. Create crop assets with `Assets > Create > Digging Deeper > Garden > Crop`.
-3. Create reusable effect assets from `Assets > Create > Digging Deeper > Garden > Effects`.
-4. Add the crop assets to the catalog's `Crops` list.
-5. Assign the same catalog to both `GardenGameManager` and `NetworkLauncher`.
+3. Create reusable effect assets with `Assets > Create > Digging Deeper > Garden > Effects`.
+4. Add crop assets to the catalog's `Crops` list.
+5. Assign the same catalog to `GardenGameManager` and `NetworkLauncher`.
 
-Configure the three starter crops as follows:
+Configure the starter crops as follows:
 
 | Crop | Crop ID | Growth Duration Hours | Session Effect |
 | --- | --- | ---: | --- |
-| Carrot | `carrot` | `5` | Movement Speed effect, multiplier `1.2` |
-| Corn | `corn` | `12` | Dig Range effect, multiplier `1.5` |
-| Lettuce | `lettuce` | `1` | Health Regeneration effect, percent `0.01`, interval `10` |
+| Carrot | `carrot` | `5` | Movement Speed, multiplier `1.2` |
+| Corn | `corn` | `12` | Dig Range, multiplier `1.5` |
+| Lettuce | `lettuce` | `1` | Health Regeneration, percent `0.01`, interval `10` |
 
-Seed prices are data on each crop asset. The runtime fallback uses 10 diamonds for carrots, 25 for corn, and 15 for lettuce; adjust these in the crop assets as desired. Assign each crop's `Plant Prefab` to use a custom visual. If it is empty, the crop gets a colored primitive placeholder.
+Seed prices belong to crop assets. The fallback catalog uses 10 Crystals for carrots, 25 for corn, and 15 for lettuce. Assign a `Plant Prefab` for custom art; otherwise, a colored capsule placeholder is created. Without a catalog, the same carrot, corn, and lettuce definitions are created in memory.
 
-Without a catalog, the same carrot, corn, and lettuce definitions are created in memory automatically, including their requested timings and effects.
+## 4. Wire Garden UI Manually
 
-## 3. Wire Garden UI Manually
+Create a Canvas in the Garden scene and assign these `GardenGameManager` fields:
 
-Create a Canvas in the Garden scene and assign the following `GardenGameManager` fields:
+1. `Plow Button`, `Water Button`, `Harvest Button`, `Expand Garden Button`, and `Return Button`.
+2. `Resources Text`, `Garden Size Text`, and `Status Text` using TextMeshProUGUI.
+3. `Shop Button Container` and `Seed Button Container`, usually empty RectTransforms with a Vertical Layout Group.
+4. Optionally assign TMP-labelled button prefabs to `Shop Button Prefab` and `Seed Button Prefab`.
 
-1. `Plow Button`, `Water Button`, `Harvest Button`, and `Return Button`.
-2. `Resources Text` and `Status Text` using TextMeshProUGUI.
-3. `Shop Button Container` and `Seed Button Container`, typically empty RectTransforms with a Vertical Layout Group.
-4. Optionally assign a button prefab with a TMP label to `Shop Button Prefab` and `Seed Button Prefab`.
+No Inspector `On Click` entries are required. The manager registers all button listeners. The expansion button shows the next size and Crystal cost, then disables itself at 20 x 20. Shop buttons purchase seeds with Crystals; seed buttons choose a crop; then plow, plant, water, and harvest nearby plots in that order.
 
-The manager adds button listeners itself, so no Inspector `On Click` entries are required. Shop buttons buy seeds with diamonds. Seed buttons select a seed and switch the interaction mode to Plant. The player then clicks ground cubes in this order: plow an earth cube, plant a selected seed on it, and water the crop with one potion. Harvest is available when the remaining timer reaches zero.
+If any required UI reference is missing, the manager creates a full fallback panel with resource counts, land size, expansion, plot actions, shop, seed selection, status, and return controls.
 
-If any of the required UI fields are missing, the manager creates a complete fallback control panel at runtime. It includes Plow, Water, Harvest, Return, Shop, Seed, status, and resource controls.
-
-## 4. Wire Main Menu UI Manually
+## 5. Wire Main Menu Crop Loadout
 
 On the object containing `NetworkLauncher`, assign:
 
-1. `Garden Button` to the separate menu button that should call `OpenGarden`.
+1. `Garden Button` to the button that calls `OpenGarden`.
 2. The shared `Garden Crop Catalog`.
 3. `Crop Loadout Button Container`, preferably with a Vertical Layout Group.
-4. Optionally `Crop Loadout Button Prefab`, containing a TMP label.
+4. Optionally `Crop Loadout Button Prefab` containing a TMP label.
 5. `Crop Loadout Status Text`.
 
-`NetworkLauncher` binds the button and dynamically creates one `Use Crop` button for each catalog entry. Selecting one spends one harvested vegetable immediately and queues its effect for the next game session. One crop from each crop ID can be queued. The queued crops are consumed when the local player actually spawns in `MainGame`, so a failed room start does not waste them.
+`NetworkLauncher` creates one `Use Crop` button per catalog crop. Selecting one spends a harvested vegetable and queues its effect for the next game session. The queue is consumed only when the local player spawns in `MainGame`, so a failed room start does not waste a crop. If the fields are unassigned, a lower-right runtime fallback panel is created. Opening Garden while in a Photon room leaves that room first.
 
-If these fields are unassigned, `NetworkLauncher` creates a separate lower-right Garden panel at runtime. Opening Garden while in a Photon room leaves that room first, preventing a personal garden visit from synchronizing all room players to the new scene.
+## 6. Configure Manual Summary Exit
 
-## 5. Timing And Effects
+On the active MainGame object with `MatchSummaryOverlay`:
 
-- A potion sets a crop's water level to 100%.
-- Water falls by 10 percentage points per real 24-hour day. The saved UTC timestamp is advanced when the Garden opens, regains focus, or is running, so time away from the game counts.
-- A crop's growth timer advances only while its water is above 0%. If it dries out while the game is closed, only the portion of elapsed time before it ran dry counts toward growth.
-- Carrot increases the local player's movement speed by 20% for the session.
-- Corn increases the local player's voxel targeting/digging range by 50% for the session.
-- Lettuce restores 1 HP every 10 seconds while health is below the normal maximum of 100. This implements the intended "slow HP recover" behavior; the request's literal "HP is less than 0" condition would never occur in the existing health system.
+1. Assign its existing summary panel to `Summary Panel` and its ranking texts to the summary text fields.
+2. Add a standard Unity UI Button as a child of the summary panel and label it `Return to Lobby`.
+3. Drag that Button into `Return To Lobby Button` on `MatchSummaryOverlay`.
 
-## 6. Add More Crops
+Do not add an Inspector `On Click` entry. `MatchSummaryOverlay` adds and removes its `ReturnToLobby` listener automatically. If `Return To Lobby Button` is left unassigned, the overlay creates a fallback button inside the summary panel at runtime. The match summary remains visible until that player chooses the button; choosing it restores time, leaves the Photon room, and lets the existing network manager return to the menu.
 
-Adding another vegetable using speed, dig-range, or regeneration effects requires no code: create a crop asset, give it a unique Crop ID, configure price/growth/prefab, assign one or more reusable effect assets, and add it to the shared catalog. For a genuinely new gameplay effect, add a new `GardenSessionEffectDefinition` subclass that applies its modifier through `GardenSessionBuffController`, then assign that effect asset to crops as usual.
+## 7. Watering, Growth, And Effects
+
+- One Water fills a crop to 100%.
+- Water falls by 10 percentage points per real 24-hour day by default. The saved UTC time advances while Garden is open, when it regains focus, and after time away.
+- A crop's timer advances only while its water is above zero. If it dries while the game is closed, only the watered portion of elapsed time advances growth.
+- Carrot increases local movement speed by 20% for the next game session.
+- Corn increases local voxel targeting and digging range by 50% for the next game session.
+- Lettuce restores 1 HP every 10 seconds while health is below the normal maximum of 100.
+
+## 8. Add More Crops
+
+Adding another crop that uses speed, dig range, or regeneration needs no code: create a crop asset with a unique Crop ID, configure its price, timing, visual, and effect assets, then add it to the shared catalog. For a new effect type, add a `GardenSessionEffectDefinition` subclass that applies its modifier through `GardenSessionBuffController` and assign it to the crop.

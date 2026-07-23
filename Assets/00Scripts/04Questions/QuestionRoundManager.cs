@@ -181,6 +181,7 @@ public sealed class QuestionRoundManager : MonoBehaviourPunCallbacks, IOnEventCa
             return;
         }
 
+        playerStats.RecordQuestionAnsweredOnMaster();
         playerStats.AddEnergyOnMaster(energyReward);
 
         PhotonNetwork.RaiseEvent(
