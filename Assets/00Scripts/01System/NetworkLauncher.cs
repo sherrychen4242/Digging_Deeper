@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.Text;
 using Photon.Pun;
 using Photon.Realtime;
@@ -23,6 +25,18 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
     [SerializeField] private TMP_Text lobbyStatusText;
     [SerializeField] private Button createRoomButton;
     [SerializeField] private Button joinRoomButton;
+
+    [Header("Create Room UI")]
+    [SerializeField] private GameObject createRoomPanel;
+    [SerializeField] private Button createRoomSubmitButton;
+
+    [Header("Room List UI")]
+    [SerializeField] private GameObject roomListPanel;
+    [SerializeField] private RoomListRow[] roomListRows;
+    [SerializeField] private TMP_Text roomListStatusText;
+    [SerializeField] private Button previousRoomListPageButton;
+    [SerializeField] private Button nextRoomListPageButton;
+    [SerializeField] private TMP_Text roomListPageText;
 
     [Header("Room Question Bank")]
     [SerializeField] private GameObject questionWorkbookPanel;
@@ -52,12 +66,17 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
     private const string GameVersion = "0.1";
     private const byte MaximumPlayers = 60;
 
+    private readonly Dictionary<string, RoomInfo> cachedRoomList =
+        new Dictionary<string, RoomInfo>();
     private readonly System.Collections.Generic.List<GameObject> generatedGardenLoadoutButtons =
         new System.Collections.Generic.List<GameObject>();
 
     private GameObject generatedGardenUiRoot;
     private bool gardenUiBound;
     private bool openingGardenAfterLeavingRoom;
+    private bool isCreateRoomPanelVisible;
+    private bool isRoomListPanelVisible;
+    private int roomListPageIndex;
 
     public override void OnEnable()
     {
@@ -129,6 +148,59 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         ShowLobbyPanel();
     }
 
+    public override void OnJoinedLobby()
+    {
+        cachedRoomList.Clear();
+        roomListPageIndex = 0;
+        ClearRoomListRows();
+
+        if (isRoomListPanelVisible)
+        {
+            SetRoomListStatus("No rooms are currently available.");
+        }
+    }
+
+    public override void OnRoomListUpdate(List<RoomInfo> roomList)
+    {
+        UpdateCachedRoomList(roomList);
+
+        if (isRoomListPanelVisible)
+        {
+            RefreshRoomListUI();
+        }
+    }
+
+    public override void OnLeftLobby()
+    {
+        cachedRoomList.Clear();
+        ClearRoomListRows();
+    }
+
+    public void OpenCreateRoomPanel()
+    {
+        if (!PhotonNetwork.IsConnectedAndReady)
+        {
+            lobbyStatusText.text = "Photon is not ready yet.";
+            return;
+        }
+
+        if (createRoomPanel == null)
+        {
+            lobbyStatusText.text = "Assign a Create Room Panel before creating a room.";
+            return;
+        }
+
+        SetRoomListPanelVisible(false);
+        SetCreateRoomPanelVisible(true);
+        lobbyStatusText.text = "Enter your name and a room name.";
+    }
+
+    public void CloseCreateRoomPanel()
+    {
+        SetCreateRoomPanelVisible(false);
+        lobbyStatusText.text = "Connected. Create or join a room.";
+    }
+
     public void CreateRoom()
     {
         if (!PhotonNetwork.IsConnectedAndReady)
@@ -168,19 +240,81 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
             return;
         }
 
-        string roomName = roomNameInput.text.Trim();
+        if (roomListPanel == null)
+        {
+            lobbyStatusText.text = "Assign a Room List Panel before joining a room.";
+            return;
+        }
+
+        roomListPageIndex = 0;
+    SetCreateRoomPanelVisible(false);
+        SetRoomListPanelVisible(true);
+        RefreshRoomListUI();
+
+        if (PhotonNetwork.InLobby)
+        {
+            lobbyStatusText.text = "Select a room to join.";
+            return;
+        }
+
+        lobbyStatusText.text = "Loading available rooms...";
+        SetRoomListStatus("Loading rooms...");
+
+        if (!PhotonNetwork.JoinLobby(TypedLobby.Default))
+        {
+            lobbyStatusText.text = "Could not load the room list.";
+            SetRoomListStatus("Could not join the lobby.");
+        }
+    }
+
+    public void JoinListedRoom(string roomName)
+    {
+        if (!PhotonNetwork.IsConnectedAndReady)
+        {
+            lobbyStatusText.text = "Photon is not ready yet.";
+            return;
+        }
 
         if (string.IsNullOrWhiteSpace(roomName))
         {
-            lobbyStatusText.text = "Enter the room name you want to join.";
+            lobbyStatusText.text = "That room is no longer available.";
             return;
         }
 
         SetPlayerNickname();
         SetLobbyButtonsInteractable(false);
+        SetRoomListRowsInteractable(false);
         lobbyStatusText.text = $"Joining room: {roomName}...";
 
-        PhotonNetwork.JoinRoom(roomName);
+        if (!PhotonNetwork.JoinRoom(roomName))
+        {
+            lobbyStatusText.text = "Could not join that room.";
+            SetLobbyButtonsInteractable(true);
+            RefreshRoomListUI();
+        }
+    }
+
+    public void CloseRoomList()
+    {
+        SetRoomListPanelVisible(false);
+        lobbyStatusText.text = "Connected. Create or join a room.";
+    }
+
+    public void ShowPreviousRoomListPage()
+    {
+        if (roomListPageIndex == 0)
+        {
+            return;
+        }
+
+        roomListPageIndex--;
+        RefreshRoomListUI();
+    }
+
+    public void ShowNextRoomListPage()
+    {
+        roomListPageIndex++;
+        RefreshRoomListUI();
     }
 
     public void StartGame()
@@ -345,6 +479,10 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
     public override void OnJoinedRoom()
     {
         Debug.Log($"Joined room: {PhotonNetwork.CurrentRoom.Name}");
+        cachedRoomList.Clear();
+        ClearRoomListRows();
+        SetCreateRoomPanelVisible(false);
+        SetRoomListPanelVisible(false);
         ShowRoomPanel();
     }
 
@@ -390,10 +528,15 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
     {
         lobbyStatusText.text = $"Could not join room: {message}";
         SetLobbyButtonsInteractable(true);
+        RefreshRoomListUI();
     }
 
     public override void OnDisconnected(DisconnectCause cause)
     {
+        cachedRoomList.Clear();
+        ClearRoomListRows();
+        SetCreateRoomPanelVisible(false);
+        SetRoomListPanelVisible(false);
         ShowOnlyPanel(connectionPanel);
         connectionStatusText.text = $"Disconnected: {cause}";
         Debug.LogWarning($"Photon disconnected: {cause}");
@@ -405,7 +548,7 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
 
         if (string.IsNullOrWhiteSpace(requestedName))
         {
-            requestedName = $"Miner_{Random.Range(1000, 9999)}";
+            requestedName = $"Miner_{UnityEngine.Random.Range(1000, 9999)}";
             playerNameInput.text = requestedName;
         }
 
@@ -464,6 +607,8 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
 
     private void ShowLobbyPanel()
     {
+        SetCreateRoomPanelVisible(false);
+        SetRoomListPanelVisible(false);
         ShowOnlyPanel(lobbyPanel);
         SetQuestionWorkbookPanelVisible(false);
         lobbyStatusText.text = "Connected. Create or join a room.";
@@ -472,6 +617,8 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
 
     private void ShowRoomPanel()
     {
+        SetCreateRoomPanelVisible(false);
+        SetRoomListPanelVisible(false);
         ShowOnlyPanel(roomPanel);
         roomStatusText.text = "Waiting for the host to start.";
         RefreshRoomUI();
@@ -533,6 +680,174 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
     {
         createRoomButton.interactable = interactable;
         joinRoomButton.interactable = interactable;
+
+        if (createRoomSubmitButton != null)
+        {
+            createRoomSubmitButton.interactable = interactable;
+        }
+    }
+
+    private void UpdateCachedRoomList(List<RoomInfo> roomList)
+    {
+        foreach (RoomInfo roomInfo in roomList)
+        {
+            if (roomInfo.RemovedFromList || !roomInfo.IsVisible)
+            {
+                cachedRoomList.Remove(roomInfo.Name);
+                continue;
+            }
+
+            cachedRoomList[roomInfo.Name] = roomInfo;
+        }
+    }
+
+    private void RefreshRoomListUI()
+    {
+        if (roomListRows == null || roomListRows.Length == 0)
+        {
+            SetRoomListStatus("Assign at least one room row in NetworkLauncher.");
+            SetRoomListPageControls(0, 0);
+            return;
+        }
+
+        List<RoomInfo> rooms = new List<RoomInfo>(cachedRoomList.Values);
+        rooms.Sort((left, right) => string.Compare(
+            left.Name,
+            right.Name,
+            StringComparison.OrdinalIgnoreCase));
+
+        int configuredRowCount = 0;
+
+        foreach (RoomListRow roomListRow in roomListRows)
+        {
+            if (roomListRow != null)
+            {
+                configuredRowCount++;
+            }
+        }
+
+        if (configuredRowCount == 0)
+        {
+            SetRoomListStatus("Assign at least one room row in NetworkLauncher.");
+            SetRoomListPageControls(0, 0);
+            return;
+        }
+
+        int pageCount = Mathf.Max(1, Mathf.CeilToInt((float)rooms.Count / configuredRowCount));
+        roomListPageIndex = Mathf.Clamp(roomListPageIndex, 0, pageCount - 1);
+        int roomIndex = roomListPageIndex * configuredRowCount;
+
+        foreach (RoomListRow roomListRow in roomListRows)
+        {
+            if (roomListRow == null)
+            {
+                continue;
+            }
+
+            if (roomIndex < rooms.Count)
+            {
+                roomListRow.SetRoom(rooms[roomIndex], this);
+                roomIndex++;
+            }
+            else
+            {
+                roomListRow.Clear();
+            }
+        }
+
+        if (rooms.Count == 0)
+        {
+            SetRoomListStatus("No rooms are currently available.");
+        }
+        else
+        {
+            SetRoomListStatus($"{rooms.Count} room(s) available.");
+        }
+
+        SetRoomListPageControls(pageCount, rooms.Count);
+    }
+
+    private void ClearRoomListRows()
+    {
+        if (roomListRows == null)
+        {
+            return;
+        }
+
+        foreach (RoomListRow roomListRow in roomListRows)
+        {
+            if (roomListRow != null)
+            {
+                roomListRow.Clear();
+            }
+        }
+    }
+
+    private void SetRoomListRowsInteractable(bool interactable)
+    {
+        if (roomListRows == null)
+        {
+            return;
+        }
+
+        foreach (RoomListRow roomListRow in roomListRows)
+        {
+            if (roomListRow != null)
+            {
+                roomListRow.SetJoinButtonInteractable(interactable);
+            }
+        }
+    }
+
+    private void SetRoomListPanelVisible(bool isVisible)
+    {
+        isRoomListPanelVisible = isVisible;
+
+        if (roomListPanel != null)
+        {
+            roomListPanel.SetActive(isVisible);
+        }
+    }
+
+    private void SetCreateRoomPanelVisible(bool isVisible)
+    {
+        isCreateRoomPanelVisible = isVisible;
+
+        if (createRoomPanel != null)
+        {
+            createRoomPanel.SetActive(isVisible);
+        }
+    }
+
+    private void SetRoomListStatus(string status)
+    {
+        if (roomListStatusText != null)
+        {
+            roomListStatusText.text = status;
+        }
+    }
+
+    private void SetRoomListPageControls(int pageCount, int roomCount)
+    {
+        bool hasMultiplePages = pageCount > 1;
+
+        if (previousRoomListPageButton != null)
+        {
+            previousRoomListPageButton.interactable = hasMultiplePages && roomListPageIndex > 0;
+        }
+
+        if (nextRoomListPageButton != null)
+        {
+            nextRoomListPageButton.interactable =
+                hasMultiplePages && roomListPageIndex < pageCount - 1;
+        }
+
+        if (roomListPageText != null)
+        {
+            roomListPageText.text = roomCount > 0
+                ? $"Page {roomListPageIndex + 1} of {pageCount}"
+                : string.Empty;
+        }
     }
 
     private void EnsureGardenUi()
@@ -840,6 +1155,16 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         connectionPanel.SetActive(panelToShow == connectionPanel);
         lobbyPanel.SetActive(panelToShow == lobbyPanel);
         roomPanel.SetActive(panelToShow == roomPanel);
+
+        if (roomListPanel != null)
+        {
+            roomListPanel.SetActive(panelToShow == lobbyPanel && isRoomListPanelVisible);
+        }
+
+        if (createRoomPanel != null)
+        {
+            createRoomPanel.SetActive(panelToShow == lobbyPanel && isCreateRoomPanelVisible);
+        }
     }
 
     private static void SetMenuCursorState()
