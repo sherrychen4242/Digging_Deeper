@@ -1301,12 +1301,22 @@ MonoBehaviour:
   attackCooldown: 0.5
   attackDistance: 0.8
   projectileHitRadius: 0.65
-  movementSpeed: 5
+  movementSpeed: 1
   agentRadius: 1
   agentHeight: 1
   agentBaseOffset: 0
   agentAcceleration: 24
   agentAngularSpeed: 360
+  surfaceOffset: 0.2
+  surfacePathReplanInterval: 0.25
+  surfaceRotationSpeed: 12
+  surfaceSnapDistance: 1.25
+  jumpCooldown: 2
+  maximumJumpHorizontalDistance: 4.5
+  maximumJumpVerticalDistance: 2.5
+  jumpDuration: 0.55
+  jumpArcHeight: 1.25
+  jumpClearanceRadius: 0.12
   animator: {fileID: 7978624207803025015}
   runningBoolParameter: IsRunning
   attackTriggerParameter: Attack

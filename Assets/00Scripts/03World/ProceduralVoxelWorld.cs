@@ -2,9 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using Photon.Pun;
 using Photon.Realtime;
-using Unity.AI.Navigation;
 using UnityEngine;
-using UnityEngine.AI;
 using UnityEngine.Serialization;
 using EventData = ExitGames.Client.Photon.EventData;
 using Hashtable = ExitGames.Client.Photon.Hashtable;
@@ -97,10 +95,9 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     [SerializeField, Min(0.1f)] private float earthDebrisProjectileLifetime = 3f;
     [SerializeField, Min(0.1f)] private float maximumEarthDebrisShotOriginDistance = 3f;
 
-    [Header("Enemy Navigation")]
-    [SerializeField] private int enemyNavMeshAgentTypeId;
-    [SerializeField, Min(0f)] private float navMeshRebuildDelay = 0.2f;
-    [SerializeField, Min(0.1f)] private float navMeshSampleDistance = 4f;
+    [Header("Spider Surface Navigation")]
+    [SerializeField, FormerlySerializedAs("navMeshRebuildDelay"), Min(0f)]
+    private float surfaceGraphRebuildDelay = 0.2f;
 
     [Header("Fallback Enemy Settings")]
     [SerializeField] private float monsterMoveSpeed = 2f;
@@ -120,7 +117,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     public int EarthDebrisDamage => earthDebrisDamage;
     public float EarthDebrisProjectileSpeed => earthDebrisProjectileSpeed;
     public float EarthDebrisProjectileLifetime => earthDebrisProjectileLifetime;
-    public int EnemyNavMeshAgentTypeId => enemyNavMeshAgentTypeId;
+    public int SpiderSurfaceNavigationVersion => surfaceNavigationVersion;
     public float MonsterMoveSpeed => monsterMoveSpeed;
     public float MonsterAttackDistance => monsterAttackDistance;
     public float MonsterAttackInterval => monsterAttackInterval;
@@ -138,8 +135,8 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         new Dictionary<int, double>();
 
     private Coroutine generationRoutine;
-    private Coroutine navMeshRebuildRoutine;
-    private NavMeshSurface navMeshSurface;
+    private Coroutine surfaceGraphRebuildRoutine;
+    private VoxelSurfaceNavigator surfaceNavigator;
     private int worldSeed;
     private int generatedWorldSize;
     private int nextEarthDebrisProjectileId;
@@ -147,8 +144,8 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     private Vector3Int magicOrbVoxelPosition;
     private bool hasMagicOrbVoxel;
     private bool isMatchFinished;
-    private bool isNavigationReady;
-    private bool isNavMeshRebuildRequested;
+    private bool isSpiderSurfaceNavigationReady;
+    private int surfaceNavigationVersion;
 
     private struct RewardState
     {
@@ -168,7 +165,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         }
 
         Instance = this;
-        EnsureNavMeshSurface();
+        surfaceNavigator = new VoxelSurfaceNavigator();
         ApplyWorldSize(worldSize);
     }
 
@@ -206,7 +203,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         if (newMasterClient.IsLocal)
         {
             EnsureWorldConfiguration();
-            RequestNavMeshRebuild();
+            RequestSurfaceGraphRebuild();
         }
     }
 
@@ -383,6 +380,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         bool isRunning,
         int attackSequence,
         int hitSequence,
+        Vector3 surfaceNormal,
         bool reliable = false)
     {
         if (!PhotonNetwork.IsMasterClient)
@@ -399,26 +397,112 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
                 currentHealth,
                 isRunning,
                 attackSequence,
-                hitSequence
+                hitSequence,
+                surfaceNormal
             },
             new RaiseEventOptions { Receivers = ReceiverGroup.Others },
             reliable ? SendOptions.SendReliable : SendOptions.SendUnreliable);
     }
 
-    public bool TryGetNavigationPosition(Vector3 position, out Vector3 navigationPosition)
+    public bool TryBuildSpiderSurfacePath(
+        Vector3 startPosition,
+        Vector3 targetPosition,
+        int preferredStartFaceId,
+        float surfaceOffset,
+        List<SpiderSurfaceWaypoint> waypoints,
+        out int resolvedStartFaceId,
+        out SpiderSurfaceWaypoint targetSurface)
     {
-        navigationPosition = default;
+        resolvedStartFaceId = -1;
+        targetSurface = default;
 
-        if (!isNavigationReady || !NavMesh.SamplePosition(
-                position,
-                out NavMeshHit navMeshHit,
-                navMeshSampleDistance,
-                NavMesh.AllAreas))
+        if (!isSpiderSurfaceNavigationReady || surfaceNavigator == null)
         {
             return false;
         }
 
-        navigationPosition = navMeshHit.position;
+        int targetFaceId = TryGetPlayerStandingFaceId(targetPosition, out int standingFaceId)
+            ? standingFaceId
+            : -1;
+
+        return surfaceNavigator.TryBuildPath(
+            startPosition,
+            targetPosition,
+            preferredStartFaceId,
+            targetFaceId,
+            surfaceOffset,
+            waypoints,
+            out resolvedStartFaceId,
+            out targetSurface);
+    }
+
+    public bool TryGetSpiderSurfaceWaypoint(
+        Vector3 position,
+        float surfaceOffset,
+        out SpiderSurfaceWaypoint surfaceWaypoint)
+    {
+        surfaceWaypoint = default;
+
+        return isSpiderSurfaceNavigationReady && surfaceNavigator != null &&
+            surfaceNavigator.TryGetClosestFace(position, out int faceId) &&
+            surfaceNavigator.TryGetWaypoint(faceId, surfaceOffset, out surfaceWaypoint);
+    }
+
+    public bool TryGetSpiderPlayerSurfaceWaypoint(
+        Vector3 playerPosition,
+        float surfaceOffset,
+        out SpiderSurfaceWaypoint playerSurface)
+    {
+        playerSurface = default;
+
+        return isSpiderSurfaceNavigationReady && surfaceNavigator != null &&
+            TryGetPlayerStandingFaceId(playerPosition, out int standingFaceId) &&
+            surfaceNavigator.TryGetWaypoint(standingFaceId, surfaceOffset, out playerSurface);
+    }
+
+    public bool TryGetSpiderJumpLanding(
+        Vector3 playerPosition,
+        float surfaceOffset,
+        out SpiderSurfaceWaypoint landingSurface)
+    {
+        landingSurface = default;
+
+        return TryGetSpiderPlayerSurfaceWaypoint(
+                playerPosition,
+                surfaceOffset,
+                out landingSurface) &&
+            landingSurface.SurfaceNormal.y > 0.99f;
+    }
+
+    public bool IsSpiderJumpArcClear(
+        Vector3 startPosition,
+        Vector3 landingPosition,
+        float arcHeight,
+        float clearanceRadius)
+    {
+        float travelDistance = Vector3.Distance(startPosition, landingPosition);
+        int sampleCount = Mathf.Clamp(Mathf.CeilToInt(travelDistance / 0.2f), 8, 48);
+        float radius = Mathf.Max(0.01f, clearanceRadius);
+
+        for (int sampleIndex = 1; sampleIndex < sampleCount; sampleIndex++)
+        {
+            float progress = (float)sampleIndex / sampleCount;
+            Vector3 samplePosition = Vector3.Lerp(startPosition, landingPosition, progress) +
+                (Vector3.up * (4f * Mathf.Max(0f, arcHeight) * progress * (1f - progress)));
+
+            foreach (Collider collider in Physics.OverlapSphere(
+                         samplePosition,
+                         radius,
+                         ~0,
+                         QueryTriggerInteraction.Ignore))
+            {
+                if (collider != null && collider.GetComponentInParent<EarthVoxel>() != null)
+                {
+                    return false;
+                }
+            }
+        }
+
         return true;
     }
 
@@ -527,54 +611,40 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         transform.position = worldOrigin;
     }
 
-    private void EnsureNavMeshSurface()
+    private void RequestSurfaceGraphRebuild()
     {
-        if (navMeshSurface == null)
-        {
-            navMeshSurface = GetComponent<NavMeshSurface>();
-
-            if (navMeshSurface == null)
-            {
-                navMeshSurface = gameObject.AddComponent<NavMeshSurface>();
-            }
-        }
-
-        navMeshSurface.agentTypeID = enemyNavMeshAgentTypeId;
-        navMeshSurface.collectObjects = CollectObjects.Children;
-        navMeshSurface.useGeometry = NavMeshCollectGeometry.PhysicsColliders;
-        navMeshSurface.layerMask = ~0;
-    }
-
-    private void RequestNavMeshRebuild()
-    {
-        if (!PhotonNetwork.IsMasterClient || !IsGenerated || navMeshRebuildRoutine != null)
+        if (!PhotonNetwork.IsMasterClient || !IsGenerated || surfaceGraphRebuildRoutine != null)
         {
             return;
         }
 
-        navMeshRebuildRoutine = StartCoroutine(RebuildNavMesh());
+        isSpiderSurfaceNavigationReady = false;
+        surfaceNavigator?.Clear();
+        surfaceNavigationVersion = surfaceNavigator != null ? surfaceNavigator.Version : 0;
+        surfaceGraphRebuildRoutine = StartCoroutine(RebuildSpiderSurfaceGraph());
     }
 
-    private IEnumerator RebuildNavMesh()
+    private IEnumerator RebuildSpiderSurfaceGraph()
     {
         yield return new WaitForEndOfFrame();
 
-        if (navMeshRebuildDelay > 0f)
+        if (surfaceGraphRebuildDelay > 0f)
         {
-            yield return new WaitForSeconds(navMeshRebuildDelay);
+            yield return new WaitForSeconds(surfaceGraphRebuildDelay);
         }
 
-        navMeshRebuildRoutine = null;
+        surfaceGraphRebuildRoutine = null;
 
         if (!PhotonNetwork.IsMasterClient || !IsGenerated)
         {
             yield break;
         }
 
-        EnsureNavMeshSurface();
         Physics.SyncTransforms();
-        navMeshSurface.BuildNavMesh();
-        isNavigationReady = navMeshSurface.navMeshData != null;
+        surfaceNavigator ??= new VoxelSurfaceNavigator();
+        surfaceNavigator.Rebuild(worldSize, transform, IsVoxelPresent);
+        isSpiderSurfaceNavigationReady = surfaceNavigator.IsReady;
+        surfaceNavigationVersion = surfaceNavigator.Version;
     }
 
     private void ResetSessionEarthDebrisOnMaster()
@@ -651,7 +721,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         IsGenerated = true;
         generationRoutine = null;
         ResetSessionEarthDebrisOnMaster();
-        RequestNavMeshRebuild();
+        RequestSurfaceGraphRebuild();
     }
 
     private void CreateEarthVoxel(Vector3Int voxelPosition)
@@ -738,7 +808,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
         DestroyEarthVoxel(voxelPosition);
         SpawnEarthDestroyEffect(GetVoxelCenter(voxelPosition));
-        RequestNavMeshRebuild();
+        RequestSurfaceGraphRebuild();
     }
 
     private void SpawnVoxelContent(
@@ -1022,7 +1092,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
     private void HandleMonsterState(object eventData)
     {
-        if (eventData is not object[] data || data.Length != 6)
+        if (eventData is not object[] data || data.Length != 7)
         {
             return;
         }
@@ -1036,7 +1106,8 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
                 (int)data[2],
                 (bool)data[3],
                 (int)data[4],
-                (int)data[5]);
+                (int)data[5],
+                (Vector3)data[6]);
         }
     }
 
@@ -1587,6 +1658,47 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         MatchSummaryOverlay.Show(summary);
     }
 
+    private bool TryGetPlayerStandingFaceId(Vector3 playerPosition, out int faceId)
+    {
+        faceId = -1;
+
+        if (!isSpiderSurfaceNavigationReady || surfaceNavigator == null)
+        {
+            return false;
+        }
+
+        RaycastHit[] hits = Physics.RaycastAll(
+            playerPosition + (Vector3.up * 2.5f),
+            Vector3.down,
+            6f,
+            ~0,
+            QueryTriggerInteraction.Ignore);
+        float closestEarthHitDistance = float.PositiveInfinity;
+
+        foreach (RaycastHit hit in hits)
+        {
+            if (hit.collider == null || hit.distance >= closestEarthHitDistance)
+            {
+                continue;
+            }
+
+            EarthVoxel earthVoxel = hit.collider.GetComponentInParent<EarthVoxel>();
+
+            if (earthVoxel == null || !surfaceNavigator.TryGetFaceId(
+                    earthVoxel.VoxelPosition,
+                    transform.InverseTransformDirection(hit.normal),
+                    out int candidateFaceId))
+            {
+                continue;
+            }
+
+            closestEarthHitDistance = hit.distance;
+            faceId = candidateFaceId;
+        }
+
+        return faceId >= 0;
+    }
+
     private bool IsInBounds(Vector3Int voxelPosition)
     {
         return voxelPosition.x >= 0 && voxelPosition.x < worldSize &&
@@ -1638,18 +1750,16 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         destroyedVoxelIds.Clear();
         rewards.Clear();
         nextEarthDebrisShotTimeByActor.Clear();
-        isNavigationReady = false;
+        isSpiderSurfaceNavigationReady = false;
 
-        if (navMeshRebuildRoutine != null)
+        if (surfaceGraphRebuildRoutine != null)
         {
-            StopCoroutine(navMeshRebuildRoutine);
-            navMeshRebuildRoutine = null;
+            StopCoroutine(surfaceGraphRebuildRoutine);
+            surfaceGraphRebuildRoutine = null;
         }
 
-        if (navMeshSurface != null)
-        {
-            navMeshSurface.RemoveData();
-        }
+        surfaceNavigator?.Clear();
+        surfaceNavigationVersion = surfaceNavigator != null ? surfaceNavigator.Version : 0;
 
         if (earthVoxelObjects != null)
         {
@@ -2044,12 +2154,14 @@ public sealed class WorldMonster : MonoBehaviour
 {
     private const float PositionSyncInterval = 0.1f;
     private const float RemotePositionLerpSpeed = 12f;
+    private const float WaypointArrivalDistance = 0.025f;
 
     private ProceduralVoxelWorld world;
     private EnemyDefinition definition;
     private Animator animator;
-    private NavMeshAgent navMeshAgent;
     private WorldMonsterHealthBar healthBar;
+    private readonly List<SpiderSurfaceWaypoint> surfacePath =
+        new List<SpiderSurfaceWaypoint>();
     private int monsterId;
     private int targetActorNumber;
     private int currentHealth;
@@ -2057,10 +2169,24 @@ public sealed class WorldMonster : MonoBehaviour
     private int receivedAttackSequence;
     private int hitSequence;
     private int receivedHitSequence;
+    private int surfacePathWaypointIndex;
+    private int surfacePathNavigationVersion = -1;
+    private int currentSurfaceFaceId = -1;
+    private int surfacePathTargetFaceId = -1;
+    private int jumpLandingSurfaceFaceId = -1;
     private Vector3 networkPosition;
+    private Vector3 currentSurfaceNormal = Vector3.up;
+    private Vector3 networkSurfaceNormal = Vector3.up;
+    private Vector3 jumpStartPosition;
+    private Vector3 jumpLandingPosition;
+    private Vector3 jumpLandingSurfaceNormal;
     private float nextPositionSyncTime;
     private float nextAttackTime;
+    private float nextSurfacePathReplanTime;
+    private float nextJumpTime;
+    private float jumpStartTime;
     private bool isRunning;
+    private bool isJumping;
     private bool isDying;
     private bool hasRunningParameter;
     private bool hasAttackTrigger;
@@ -2112,7 +2238,8 @@ public sealed class WorldMonster : MonoBehaviour
         int health,
         bool running,
         int synchronizedAttackSequence,
-        int synchronizedHitSequence)
+        int synchronizedHitSequence,
+        Vector3 synchronizedSurfaceNormal)
     {
         if (isDying)
         {
@@ -2120,6 +2247,7 @@ public sealed class WorldMonster : MonoBehaviour
         }
 
         networkPosition = position;
+        networkSurfaceNormal = NormalizeSurfaceNormal(synchronizedSurfaceNormal);
         currentHealth = Mathf.Max(0, health);
         UpdateHealthBar();
         SetRunningAnimation(running);
@@ -2157,7 +2285,8 @@ public sealed class WorldMonster : MonoBehaviour
             return false;
         }
 
-        Vector3 center = transform.position + (Vector3.up * (definition.AgentHeight * 0.5f));
+        Vector3 center = transform.position +
+            (currentSurfaceNormal * (definition.AgentHeight * 0.5f));
         float fraction = Mathf.Clamp01(
             Vector3.Dot(center - start, segment) / segment.sqrMagnitude);
         Vector3 closestPoint = start + (segment * fraction);
@@ -2202,12 +2331,8 @@ public sealed class WorldMonster : MonoBehaviour
 
         isDying = true;
         currentHealth = 0;
-        StopAgent();
-
-        if (navMeshAgent != null && navMeshAgent.enabled)
-        {
-            navMeshAgent.enabled = false;
-        }
+        isJumping = false;
+        ClearSurfacePath();
 
         SetRunningAnimation(false);
         TriggerDeathAnimation();
@@ -2231,11 +2356,6 @@ public sealed class WorldMonster : MonoBehaviour
             foreach (Collider collider in visualInstance.GetComponentsInChildren<Collider>(true))
             {
                 collider.enabled = false;
-            }
-
-            foreach (NavMeshAgent prefabAgent in visualInstance.GetComponentsInChildren<NavMeshAgent>(true))
-            {
-                prefabAgent.enabled = false;
             }
 
             return visualInstance;
@@ -2268,35 +2388,28 @@ public sealed class WorldMonster : MonoBehaviour
 
     private void UpdateRemoteMonster()
     {
-        if (navMeshAgent != null && navMeshAgent.enabled)
-        {
-            navMeshAgent.enabled = false;
-        }
-
         Vector3 movement = networkPosition - transform.position;
-
-        if (movement.sqrMagnitude > 0.0001f)
-        {
-            Quaternion targetRotation = Quaternion.LookRotation(movement.normalized, Vector3.up);
-            transform.rotation = Quaternion.Slerp(
-                transform.rotation,
-                targetRotation,
-                Time.deltaTime * RemotePositionLerpSpeed);
-        }
-
         transform.position = Vector3.Lerp(
             transform.position,
             networkPosition,
             Time.deltaTime * RemotePositionLerpSpeed);
+        AlignToSurface(movement, networkSurfaceNormal, RemotePositionLerpSpeed);
     }
 
     private void UpdateAuthoritativeMonster()
     {
+        if (isJumping)
+        {
+            UpdateJump();
+            SynchronizePositionWhenDue();
+            return;
+        }
+
         PlayerStats target = FindDiscoveringPlayer();
 
         if (target == null)
         {
-            StopAgent();
+            ClearSurfacePath();
             SetRunningAnimation(false);
             SynchronizePositionWhenDue();
             return;
@@ -2304,7 +2417,7 @@ public sealed class WorldMonster : MonoBehaviour
 
         if (CanAttack(target))
         {
-            StopAgent();
+            ClearSurfacePath();
             FaceTarget(target.transform.position);
             SetRunningAnimation(false);
 
@@ -2321,7 +2434,13 @@ public sealed class WorldMonster : MonoBehaviour
             return;
         }
 
-        MoveAlongNavMeshToTarget(target);
+        if (TryStartJumpToPlayer(target))
+        {
+            SynchronizePositionWhenDue();
+            return;
+        }
+
+        MoveAcrossVoxelSurfacesToTarget(target);
         SynchronizePositionWhenDue();
     }
 
@@ -2338,13 +2457,17 @@ public sealed class WorldMonster : MonoBehaviour
 
     private bool CanAttack(PlayerStats target)
     {
-        if (Vector3.Distance(transform.position, target.transform.position) > definition.AttackDistance)
+        Vector3 rayOrigin = transform.position + (currentSurfaceNormal * 0.1f);
+        CharacterController playerController = target.GetComponent<CharacterController>();
+        Vector3 targetPoint = playerController != null && playerController.enabled
+            ? playerController.ClosestPoint(rayOrigin)
+            : target.transform.position + (Vector3.up * 0.8f);
+
+        if (Vector3.Distance(rayOrigin, targetPoint) > definition.AttackDistance)
         {
             return false;
         }
 
-        Vector3 rayOrigin = transform.position + (Vector3.up * (definition.AgentHeight * 0.5f));
-        Vector3 targetPoint = target.transform.position + (Vector3.up * 0.8f);
         Vector3 segment = targetPoint - rayOrigin;
         float segmentLength = segment.magnitude;
 
@@ -2369,76 +2492,220 @@ public sealed class WorldMonster : MonoBehaviour
         return true;
     }
 
-    private void MoveAlongNavMeshToTarget(PlayerStats target)
+    private bool TryStartJumpToPlayer(PlayerStats target)
     {
-        if (!TryEnsureNavMeshAgent() ||
-            !world.TryGetNavigationPosition(target.transform.position, out Vector3 destination))
-        {
-            StopAgent();
-            SetRunningAnimation(false);
-            return;
-        }
-
-        navMeshAgent.isStopped = false;
-        navMeshAgent.SetDestination(destination);
-        SetRunningAnimation(true);
-    }
-
-    private bool TryEnsureNavMeshAgent()
-    {
-        if (!world.TryGetNavigationPosition(transform.position, out Vector3 navigationPosition))
+        if (Time.time < nextJumpTime || !world.TryGetSpiderSurfaceWaypoint(
+                transform.position,
+                definition.SurfaceOffset,
+                out SpiderSurfaceWaypoint currentSurface) ||
+            Vector3.Distance(transform.position, currentSurface.Position) > definition.SurfaceSnapDistance ||
+            !world.TryGetSpiderJumpLanding(
+                target.transform.position,
+                definition.SurfaceOffset,
+                out SpiderSurfaceWaypoint landingSurface))
         {
             return false;
         }
 
-        if (navMeshAgent == null)
+        Vector3 horizontalDifference = landingSurface.Position - transform.position;
+        horizontalDifference.y = 0f;
+        float horizontalDistance = horizontalDifference.magnitude;
+        float verticalDistance = Mathf.Abs(landingSurface.Position.y - transform.position.y);
+        float minimumJumpDistance = Mathf.Max(0.5f, definition.AttackDistance * 0.75f);
+
+        if (horizontalDistance < minimumJumpDistance ||
+            horizontalDistance > definition.MaximumJumpHorizontalDistance ||
+            verticalDistance > definition.MaximumJumpVerticalDistance ||
+            !world.IsSpiderJumpArcClear(
+                transform.position,
+                landingSurface.Position,
+                definition.JumpArcHeight,
+                definition.JumpClearanceRadius))
         {
-            transform.position = navigationPosition;
-            navMeshAgent = gameObject.AddComponent<NavMeshAgent>();
-            navMeshAgent.agentTypeID = world.EnemyNavMeshAgentTypeId;
-            navMeshAgent.radius = definition.AgentRadius;
-            navMeshAgent.height = definition.AgentHeight;
-            navMeshAgent.baseOffset = definition.AgentBaseOffset;
-            navMeshAgent.speed = definition.MovementSpeed;
-            navMeshAgent.acceleration = definition.AgentAcceleration;
-            navMeshAgent.angularSpeed = definition.AgentAngularSpeed;
-            navMeshAgent.stoppingDistance = definition.AttackDistance * 0.8f;
-            navMeshAgent.autoBraking = true;
-        }
-        else if (!navMeshAgent.enabled)
-        {
-            transform.position = navigationPosition;
-            navMeshAgent.enabled = true;
+            return false;
         }
 
-        if (!navMeshAgent.isOnNavMesh)
-        {
-            navMeshAgent.Warp(navigationPosition);
-        }
-
-        return navMeshAgent.isOnNavMesh;
+        isJumping = true;
+        jumpStartTime = Time.time;
+        jumpStartPosition = transform.position;
+        jumpLandingPosition = landingSurface.Position;
+        jumpLandingSurfaceNormal = landingSurface.SurfaceNormal;
+        jumpLandingSurfaceFaceId = landingSurface.FaceId;
+        nextJumpTime = Time.time + definition.JumpCooldown;
+        ClearSurfacePath();
+        SetRunningAnimation(false);
+        return true;
     }
 
-    private void StopAgent()
+    private void UpdateJump()
     {
-        if (navMeshAgent == null || !navMeshAgent.enabled || !navMeshAgent.isOnNavMesh)
+        float progress = Mathf.Clamp01((Time.time - jumpStartTime) / definition.JumpDuration);
+        Vector3 previousPosition = transform.position;
+        transform.position = Vector3.Lerp(jumpStartPosition, jumpLandingPosition, progress) +
+            (Vector3.up * (4f * definition.JumpArcHeight * progress * (1f - progress)));
+        currentSurfaceNormal = progress >= 1f
+            ? NormalizeSurfaceNormal(jumpLandingSurfaceNormal)
+            : Vector3.up;
+        AlignToSurface(
+            transform.position - previousPosition,
+            currentSurfaceNormal,
+            definition.SurfaceRotationSpeed);
+
+        if (progress < 1f)
         {
             return;
         }
 
-        navMeshAgent.isStopped = true;
-        navMeshAgent.ResetPath();
+        transform.position = jumpLandingPosition;
+        currentSurfaceNormal = NormalizeSurfaceNormal(jumpLandingSurfaceNormal);
+        currentSurfaceFaceId = jumpLandingSurfaceFaceId;
+        isJumping = false;
+        ClearSurfacePath();
+    }
+
+    private void MoveAcrossVoxelSurfacesToTarget(PlayerStats target)
+    {
+        if (ShouldRebuildSurfacePath(target))
+        {
+            if (!world.TryBuildSpiderSurfacePath(
+                    transform.position,
+                    target.transform.position,
+                    currentSurfaceFaceId,
+                    definition.SurfaceOffset,
+                    surfacePath,
+                    out int resolvedStartFaceId,
+                    out SpiderSurfaceWaypoint targetSurface))
+            {
+                ClearSurfacePath();
+                surfacePathNavigationVersion = world.SpiderSurfaceNavigationVersion;
+                nextSurfacePathReplanTime = Time.time + definition.SurfacePathReplanInterval;
+                SetRunningAnimation(false);
+                return;
+            }
+
+            currentSurfaceFaceId = resolvedStartFaceId;
+            surfacePathWaypointIndex = 0;
+            surfacePathNavigationVersion = world.SpiderSurfaceNavigationVersion;
+            surfacePathTargetFaceId = targetSurface.FaceId;
+            nextSurfacePathReplanTime = Time.time + definition.SurfacePathReplanInterval;
+        }
+
+        float remainingMovementDistance = definition.MovementSpeed * Time.deltaTime;
+        bool moved = false;
+
+        while (remainingMovementDistance > Mathf.Epsilon &&
+            surfacePathWaypointIndex < surfacePath.Count)
+        {
+            SpiderSurfaceWaypoint waypoint = surfacePath[surfacePathWaypointIndex];
+            Vector3 segment = waypoint.Position - transform.position;
+            float segmentDistance = segment.magnitude;
+
+            if (segmentDistance <= WaypointArrivalDistance)
+            {
+                transform.position = waypoint.Position;
+                currentSurfaceNormal = NormalizeSurfaceNormal(waypoint.SurfaceNormal);
+                currentSurfaceFaceId = waypoint.FaceId;
+                surfacePathWaypointIndex++;
+                continue;
+            }
+
+            float movementDistance = Mathf.Min(remainingMovementDistance, segmentDistance);
+            Vector3 movementDirection = segment / segmentDistance;
+            transform.position += movementDirection * movementDistance;
+            currentSurfaceNormal = NormalizeSurfaceNormal(waypoint.SurfaceNormal);
+            AlignToSurface(
+                movementDirection,
+                currentSurfaceNormal,
+                definition.SurfaceRotationSpeed);
+            remainingMovementDistance -= movementDistance;
+            moved = true;
+        }
+
+        if (surfacePathWaypointIndex >= surfacePath.Count)
+        {
+            nextSurfacePathReplanTime = Time.time + definition.SurfacePathReplanInterval;
+        }
+
+        SetRunningAnimation(moved);
     }
 
     private void FaceTarget(Vector3 targetPosition)
     {
-        Vector3 flatDirection = targetPosition - transform.position;
-        flatDirection.y = 0f;
+        Vector3 surfaceDirection = Vector3.ProjectOnPlane(
+            targetPosition - transform.position,
+            currentSurfaceNormal);
 
-        if (flatDirection.sqrMagnitude > Mathf.Epsilon)
+        AlignToSurface(
+            surfaceDirection,
+            currentSurfaceNormal,
+            definition.SurfaceRotationSpeed);
+    }
+
+    private bool ShouldRebuildSurfacePath(PlayerStats target)
+    {
+        if (surfacePathNavigationVersion != world.SpiderSurfaceNavigationVersion)
         {
-            transform.rotation = Quaternion.LookRotation(flatDirection.normalized, Vector3.up);
+            return true;
         }
+
+        if (Time.time < nextSurfacePathReplanTime)
+        {
+            return false;
+        }
+
+        if (surfacePath.Count == 0 || surfacePathWaypointIndex >= surfacePath.Count)
+        {
+            return true;
+        }
+
+        nextSurfacePathReplanTime = Time.time + definition.SurfacePathReplanInterval;
+
+        return !world.TryGetSpiderPlayerSurfaceWaypoint(
+                   target.transform.position,
+                   definition.SurfaceOffset,
+                   out SpiderSurfaceWaypoint targetSurface) ||
+            targetSurface.FaceId != surfacePathTargetFaceId;
+    }
+
+    private void ClearSurfacePath()
+    {
+        surfacePath.Clear();
+        surfacePathWaypointIndex = 0;
+        surfacePathNavigationVersion = -1;
+        surfacePathTargetFaceId = -1;
+    }
+
+    private void AlignToSurface(Vector3 movementDirection, Vector3 surfaceNormal, float rotationSpeed)
+    {
+        Vector3 normalizedSurfaceNormal = NormalizeSurfaceNormal(surfaceNormal);
+        Vector3 tangentDirection = Vector3.ProjectOnPlane(
+            movementDirection,
+            normalizedSurfaceNormal);
+
+        if (tangentDirection.sqrMagnitude <= Mathf.Epsilon)
+        {
+            tangentDirection = Vector3.ProjectOnPlane(transform.forward, normalizedSurfaceNormal);
+        }
+
+        if (tangentDirection.sqrMagnitude <= Mathf.Epsilon)
+        {
+            return;
+        }
+
+        Quaternion targetRotation = Quaternion.LookRotation(
+            tangentDirection.normalized,
+            normalizedSurfaceNormal);
+        transform.rotation = Quaternion.Slerp(
+            transform.rotation,
+            targetRotation,
+            Time.deltaTime * Mathf.Max(1f, rotationSpeed));
+    }
+
+    private static Vector3 NormalizeSurfaceNormal(Vector3 surfaceNormal)
+    {
+        return surfaceNormal.sqrMagnitude > Mathf.Epsilon
+            ? surfaceNormal.normalized
+            : Vector3.up;
     }
 
     private void SynchronizePositionWhenDue()
@@ -2460,6 +2727,7 @@ public sealed class WorldMonster : MonoBehaviour
             isRunning,
             attackSequence,
             hitSequence,
+            currentSurfaceNormal,
             reliable);
     }
 

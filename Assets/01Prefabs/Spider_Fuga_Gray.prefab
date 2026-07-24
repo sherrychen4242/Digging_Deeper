@@ -875,16 +875,26 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyDefinition
   maximumHealth: 200
-  attackDamage: 15
+  attackDamage: 10
   attackCooldown: 2
   attackDistance: 1.25
   projectileHitRadius: 0.65
-  movementSpeed: 1.5
+  movementSpeed: 0.9
   agentRadius: 1
   agentHeight: 1
   agentBaseOffset: 0
   agentAcceleration: 10
   agentAngularSpeed: 360
+  surfaceOffset: 0.2
+  surfacePathReplanInterval: 0.25
+  surfaceRotationSpeed: 12
+  surfaceSnapDistance: 1.25
+  jumpCooldown: 2
+  maximumJumpHorizontalDistance: 4.5
+  maximumJumpVerticalDistance: 2.5
+  jumpDuration: 0.55
+  jumpArcHeight: 1.25
+  jumpClearanceRadius: 0.12
   animator: {fileID: 8187015543188906532}
   runningBoolParameter: IsRunning
   attackTriggerParameter: Attack

@@ -18,6 +18,20 @@ public sealed class EnemyDefinition : MonoBehaviour
     [SerializeField, Min(0.1f)] private float agentAcceleration = 12f;
     [SerializeField, Min(1f)] private float agentAngularSpeed = 360f;
 
+    [Header("Surface Traversal")]
+    [SerializeField, Min(0.02f)] private float surfaceOffset = 0.2f;
+    [SerializeField, Min(0.05f)] private float surfacePathReplanInterval = 0.25f;
+    [SerializeField, Min(1f)] private float surfaceRotationSpeed = 12f;
+    [SerializeField, Min(0.1f)] private float surfaceSnapDistance = 1.25f;
+
+    [Header("Jump")]
+    [SerializeField, Min(0f)] private float jumpCooldown = 2f;
+    [SerializeField, Min(0.1f)] private float maximumJumpHorizontalDistance = 4.5f;
+    [SerializeField, Min(0f)] private float maximumJumpVerticalDistance = 2.5f;
+    [SerializeField, Min(0.05f)] private float jumpDuration = 0.55f;
+    [SerializeField, Min(0f)] private float jumpArcHeight = 1.25f;
+    [SerializeField, Min(0.01f)] private float jumpClearanceRadius = 0.12f;
+
     [Header("Animation")]
     [SerializeField] private Animator animator;
     [SerializeField] private string runningBoolParameter = "IsRunning";
@@ -41,6 +55,16 @@ public sealed class EnemyDefinition : MonoBehaviour
     public float AgentBaseOffset => agentBaseOffset;
     public float AgentAcceleration => Mathf.Max(0.1f, agentAcceleration);
     public float AgentAngularSpeed => Mathf.Max(1f, agentAngularSpeed);
+    public float SurfaceOffset => Mathf.Max(0.02f, surfaceOffset);
+    public float SurfacePathReplanInterval => Mathf.Max(0.05f, surfacePathReplanInterval);
+    public float SurfaceRotationSpeed => Mathf.Max(1f, surfaceRotationSpeed);
+    public float SurfaceSnapDistance => Mathf.Max(0.1f, surfaceSnapDistance);
+    public float JumpCooldown => Mathf.Max(0f, jumpCooldown);
+    public float MaximumJumpHorizontalDistance => Mathf.Max(0.1f, maximumJumpHorizontalDistance);
+    public float MaximumJumpVerticalDistance => Mathf.Max(0f, maximumJumpVerticalDistance);
+    public float JumpDuration => Mathf.Max(0.05f, jumpDuration);
+    public float JumpArcHeight => Mathf.Max(0f, jumpArcHeight);
+    public float JumpClearanceRadius => Mathf.Max(0.01f, jumpClearanceRadius);
     public string RunningBoolParameter => runningBoolParameter;
     public string AttackTriggerParameter => attackTriggerParameter;
     public string HitTriggerParameter => hitTriggerParameter;

@@ -5,7 +5,8 @@
 - Every destroyed earth cube creates an earth-debris pickup worth 10 debris by default.
 - Earth debris is a session-only player resource. It starts at 0, is cleared when a world session starts or ends, and is never saved in `LocalPlayerProgress`.
 - Right mouse button fires earth debris from the center of the local player's camera. A shot costs 5 debris, has a configurable cooldown, and deals 20 damage by default.
-- Enemies use a runtime NavMesh built from the earth-cube colliders. They route across valid cube surfaces instead of moving directly through terrain.
+- Spiders use an exposed-voxel-face graph rather than a floor-only NavMesh. They can crawl across every exposed top, side, underside, edge, and step of the earth-cube terrain without passing through remaining cubes.
+- When a player's standing cube is within a spider's configured range and a clear arc exists, the spider can jump to that cube. Each spider has its own jump cooldown and trajectory settings.
 - An enemy is locked to the player who revealed its cube. It does not retarget other players.
 - Each enemy prefab gets its own HP, damage, attack cooldown, movement, collision radius, health-bar anchor, and Animator settings through `EnemyDefinition`.
 - Every nonlethal earth-debris hit plays a synchronized hit animation on the enemy.
@@ -30,16 +31,22 @@ Repeat these steps for every enemy type, such as a small enemy, a heavy enemy, o
    - `Attack Cooldown`: seconds between attacks.
    - `Attack Distance`: how close the enemy must be before it attacks.
    - `Projectile Hit Radius`: the forgiving hit radius used by earth-debris projectiles.
-5. In `Enemy Definition > Navigation`, configure the body dimensions and movement:
-   - `Movement Speed`: movement speed used by the NavMesh agent.
-   - `Agent Radius` and `Agent Height`: match the enemy's actual body. The radius must fit through intended cube-surface routes.
-   - `Agent Base Offset`: raise or lower the agent until its feet sit on the cube surface.
-   - `Agent Acceleration` and `Agent Angular Speed`: tune how quickly the enemy starts and turns.
-6. Do not add a `NavMeshAgent` to the prefab. The world creates one on the runtime enemy wrapper and configures it from `EnemyDefinition`.
-7. If the imported model already has a `NavMeshAgent`, remove it from the prefab. The runtime system also disables child agents defensively.
-8. Disable `Apply Root Motion` on the model's Animator. NavMesh movement owns the enemy's world position.
+5. In `Enemy Definition > Navigation`, set `Movement Speed`. It is the crawl speed used across all exposed cube faces.
+6. In `Enemy Definition > Surface Traversal`, configure:
+   - `Surface Offset`: the distance between the spider root and the cube face. Start at `0.2`; increase it only when a large visual model visibly intersects the terrain.
+   - `Surface Path Replan Interval`: how often a spider recalculates its route toward the moving player. Keep the default `0.25` seconds unless the target moves unusually fast.
+   - `Surface Rotation Speed`: how promptly the spider rotates its up-axis to match walls, ceilings, and cube edges.
+   - `Surface Snap Distance`: the largest distance at which a spider is considered attached to a cube face and may begin a jump. Keep the default `1.25` for one-unit earth cubes.
+7. In `Enemy Definition > Jump`, configure:
+   - `Jump Cooldown`: seconds between successful jumps. Default: `2`.
+   - `Maximum Jump Horizontal Distance`: the farthest platform-to-platform horizontal jump. Default: `4.5`.
+   - `Maximum Jump Vertical Distance`: maximum difference in landing height. Default: `2.5`.
+   - `Jump Duration` and `Jump Arc Height`: control the jump speed and arc. Defaults: `0.55` and `1.25`.
+   - `Jump Clearance Radius`: the earth-collider clearance used to reject a blocked arc. Default: `0.12`.
+8. Do not add a `NavMeshAgent`, `NavMeshSurface`, or Rigidbody movement controller to a spider prefab. The world owns movement on a runtime wrapper.
+9. Disable `Apply Root Motion` on the model's Animator. Surface traversal owns the spider's world position and rotation.
 
-The runtime system disables prefab colliders because the voxel NavMesh owns terrain navigation and projectile hits use the configured `Projectile Hit Radius`. Keep colliders only if the visual needs them for an unrelated local effect; they will not be used for movement collisions.
+The runtime system disables spider-prefab colliders because the exposed-face graph owns traversal and projectile hits use the configured `Projectile Hit Radius`. Keep colliders only if the visual needs them for an unrelated local effect; they are not used for spider movement.
 
 ### Suggested Starting Profiles
 
@@ -120,17 +127,15 @@ On `ProceduralVoxelWorld`, use the `Earth Debris` section:
 
 Each earth-debris drop uses the existing pickup magnet behavior. The player who destroyed a normal cube can collect its debris; existing public-reward behavior is preserved for the master-client unlimited-resource mode.
 
-## 7. Configure Runtime NavMesh Navigation
+## 7. Configure Spider Surface Navigation
 
-No static NavMesh bake is required for the generated voxel terrain.
+No static NavMesh bake is used or required for the generated voxel terrain.
 
 1. Ensure the earth-cube prefab has an enabled, non-trigger collider. The generated fallback cubes already have `BoxCollider` components.
-2. On `ProceduralVoxelWorld`, leave `Enemy Nav Mesh Agent Type Id` at `0` unless the project uses a custom Navigation agent type.
-3. If you use a custom type, set this value to that agent type ID. The runtime surface and every runtime enemy agent use the same value.
-4. Leave `Nav Mesh Rebuild Delay` around `0.2` seconds. It batches rapid earth-cube destruction into fewer builds.
-5. Leave `Nav Mesh Sample Distance` around `4` initially. Increase it only when an enemy can spawn near a valid surface but cannot find it.
-
-The authoritative master client builds the navigation data from the current earth-cube colliders after generation and after terrain changes. Enemies only move after a valid NavMesh position and destination are found. They do not fall back to direct transform movement, which prevents terrain cutting.
+2. On `ProceduralVoxelWorld`, leave `Surface Graph Rebuild Delay` around `0.2` seconds. It batches rapid cube destruction into one topology rebuild.
+3. The authoritative master builds a graph containing every exposed face of every remaining earth cube. Faces are linked only through shared cube edges, so a spider can move from a top to a wall, across a wall, around a corner, onto another platform, or across an underside without using a direct path through terrain.
+4. When any earth cube is destroyed, active spider paths are invalidated immediately. Spiders pause briefly while the graph rebuilds, then route against the new terrain shape.
+5. A jump is considered only when the target player is standing on an earth-cube face. The master validates jump distance, height difference, cooldown, and a sampled clearance arc against earth colliders before moving the spider.
 
 ## 8. Optional HUD Assignment
 
@@ -148,16 +153,20 @@ The displayed value updates when debris is collected or spent.
 2. Verify that one earth-debris pickup appears, magnetizes toward the eligible player, and grants 10 debris on collection.
 3. Aim with the center of the camera and press the right mouse button to fire.
 4. Verify that each shot costs 5 debris and cannot fire faster than the configured cooldown.
-5. Destroy a cube that reveals an enemy. Confirm that the enemy reaches the cube surface, routes around terrain where a route exists, and does not pass through remaining cubes.
-6. Move a second player near that enemy. Confirm the enemy continues following and attacking only the player who destroyed the cube that revealed it.
-7. Fire one earth-debris projectile that does not deplete the spider's health. Confirm that the health bar decreases and the `Hit` animation plays for every connected player.
-8. Fire enough additional projectiles to deplete the spider's health bar. Confirm that its health bar disappears, the `Death` animation plays, its body remains for two seconds, and then it is destroyed. Confirm that the successful shooter receives a monster-destroyed match statistic immediately.
-9. Collect the magic orb or otherwise finish the match. Start another session and verify that Earth Debris starts at 0.
+5. Destroy a cube that reveals a spider. Confirm that it attaches to an exposed earth-cube face, moves around cube edges, climbs a vertical side, and reaches another top surface without passing through any remaining cube.
+6. Stand on a nearby but separate earth-cube platform within the spider's `Maximum Jump Horizontal Distance`. Confirm that the spider jumps only when its arc is clear, lands on the cube under the player, and does not jump again until `Jump Cooldown` elapses.
+7. Stand behind an earth-cube wall or place a cube in the jump arc. Confirm that the spider does not use a blocked jump and instead uses the exposed-face route when one exists.
+8. Move a second player near that spider. Confirm the spider continues following and attacking only the player who destroyed the cube that revealed it.
+9. Fire one earth-debris projectile that does not deplete the spider's health. Confirm that the health bar decreases and the `Hit` animation plays for every connected player.
+10. Fire enough additional projectiles to deplete the spider's health bar. Confirm that its health bar disappears, the `Death` animation plays, its body remains for two seconds, and then it is destroyed. Confirm that the successful shooter receives a monster-destroyed match statistic immediately.
+11. Collect the magic orb or otherwise finish the match. Start another session and verify that Earth Debris starts at 0.
 
 ## Troubleshooting
 
-- Enemy does not move: confirm the earth cubes have enabled colliders, wait for the short runtime NavMesh rebuild, and verify that `Enemy Nav Mesh Agent Type Id` is correct.
-- Enemy appears in a hole and stays still: increase `Nav Mesh Sample Distance` slightly, or make sure there is a reachable exposed cube surface nearby.
+- Spider does not move after a cube is destroyed: confirm the earth cubes have enabled colliders and wait for the short `Surface Graph Rebuild Delay`. The spider resumes when the master has rebuilt the exposed-face graph.
+- Spider does not climb a wall cleanly: increase that prefab's `Surface Offset` in small steps, such as from `0.2` to `0.3`. Do not compensate with a larger jump clearance radius unless the visual body is genuinely larger.
+- Spider never jumps: confirm the player is standing on an earth cube, reduce the horizontal or vertical gap, and ensure the direct arc is not blocked. Then review `Maximum Jump Horizontal Distance`, `Maximum Jump Vertical Distance`, and `Jump Cooldown` on that spider prefab.
+- Spider jumps through a visual obstacle: increase only that prefab's `Jump Clearance Radius` gradually, for example from `0.12` to `0.2`.
 - Enemy walks but does not animate: verify the Animator is assigned or nested beneath the prefab and that `IsRunning` and `Attack` parameters match the strings in `EnemyDefinition` exactly.
 - Spider does not react when hit: add the `Hit` trigger, an `Any State -> Hit` transition, and a `Hit -> Running` exit transition. Verify that `Hit Trigger Parameter` in `EnemyDefinition` is exactly `Hit`.
 - Spider disappears without a death animation: add the `Death` trigger and an `Any State -> Death` transition, then verify that `Death Trigger Parameter` in `EnemyDefinition` matches exactly. Keep `Death Body Destroy Delay` at `2`.
