@@ -2,7 +2,9 @@ using System.Collections;
 using System.Collections.Generic;
 using Photon.Pun;
 using Photon.Realtime;
+using Unity.AI.Navigation;
 using UnityEngine;
+using UnityEngine.AI;
 using UnityEngine.Serialization;
 using EventData = ExitGames.Client.Photon.EventData;
 using Hashtable = ExitGames.Client.Photon.Hashtable;
@@ -14,7 +16,8 @@ public enum VoxelContent : byte
     Monster = 1,
     Water = 2,
     Crystals = 3,
-    MagicOrb = 4
+    MagicOrb = 4,
+    EarthDebris = 5
 }
 
 public static class GameplayEventCodes
@@ -33,6 +36,10 @@ public static class GameplayEventCodes
     public const byte QuestionAnswerResult = 112;
     public const byte MatchFinished = 113;
     public const byte RequestDeveloperMagicOrbAtOrigin = 114;
+    public const byte FireEarthDebrisRequest = 115;
+    public const byte SpawnEarthDebrisProjectile = 116;
+    public const byte RemoveEarthDebrisProjectile = 117;
+    public const byte MonsterDestroyed = 118;
 }
 
 public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCallback
@@ -59,9 +66,11 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
     [Header("Prefabs & Effects")]
     [SerializeField] private GameObject monsterPrefab;
+    [SerializeField] private GameObject[] enemyPrefabs;
     [SerializeField, FormerlySerializedAs("potionPrefab")] private GameObject waterPrefab;
     [SerializeField, FormerlySerializedAs("diamondPrefab")] private GameObject crystalPrefab;
     [SerializeField] private GameObject magicOrbPrefab;
+    [SerializeField] private GameObject earthDebrisPrefab;
     [SerializeField] private GameObject earthDestroyParticleEffectPrefab;
     [SerializeField] private float earthDestroyEffectFallbackLifetime = 4f;
 
@@ -79,7 +88,21 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     [SerializeField] private float pickupMagnetMoveSpeed = 11f;
     [SerializeField] private float spawnHeightAboveGround = 2.5f;
 
-    [Header("Monster")]
+    [Header("Earth Debris")]
+    [SerializeField, Min(1)] private int earthDebrisPerDestroyedVoxel = 10;
+    [SerializeField, Min(1)] private int earthDebrisCostPerShot = 5;
+    [SerializeField, Min(1)] private int earthDebrisDamage = 20;
+    [SerializeField, Min(0.01f)] private float earthDebrisShotCooldown = 0.35f;
+    [SerializeField, Min(0.1f)] private float earthDebrisProjectileSpeed = 20f;
+    [SerializeField, Min(0.1f)] private float earthDebrisProjectileLifetime = 3f;
+    [SerializeField, Min(0.1f)] private float maximumEarthDebrisShotOriginDistance = 3f;
+
+    [Header("Enemy Navigation")]
+    [SerializeField] private int enemyNavMeshAgentTypeId;
+    [SerializeField, Min(0f)] private float navMeshRebuildDelay = 0.2f;
+    [SerializeField, Min(0.1f)] private float navMeshSampleDistance = 4f;
+
+    [Header("Fallback Enemy Settings")]
     [SerializeField] private float monsterMoveSpeed = 2f;
     [SerializeField] private float monsterAttackDistance = 1.25f;
     [SerializeField] private float monsterAttackInterval = 1f;
@@ -94,6 +117,10 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     public float PickupDistance => pickupDistance;
     public float PickupMagnetDistance => pickupMagnetDistance;
     public float PickupMagnetMoveSpeed => pickupMagnetMoveSpeed;
+    public int EarthDebrisDamage => earthDebrisDamage;
+    public float EarthDebrisProjectileSpeed => earthDebrisProjectileSpeed;
+    public float EarthDebrisProjectileLifetime => earthDebrisProjectileLifetime;
+    public int EnemyNavMeshAgentTypeId => enemyNavMeshAgentTypeId;
     public float MonsterMoveSpeed => monsterMoveSpeed;
     public float MonsterAttackDistance => monsterAttackDistance;
     public float MonsterAttackInterval => monsterAttackInterval;
@@ -105,14 +132,23 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     private readonly Dictionary<int, RewardState> rewards = new Dictionary<int, RewardState>();
     private readonly Dictionary<int, WorldRewardPickup> rewardObjects = new Dictionary<int, WorldRewardPickup>();
     private readonly Dictionary<int, WorldMonster> monsters = new Dictionary<int, WorldMonster>();
+    private readonly Dictionary<int, EarthDebrisProjectile> earthDebrisProjectiles =
+        new Dictionary<int, EarthDebrisProjectile>();
+    private readonly Dictionary<int, double> nextEarthDebrisShotTimeByActor =
+        new Dictionary<int, double>();
 
     private Coroutine generationRoutine;
+    private Coroutine navMeshRebuildRoutine;
+    private NavMeshSurface navMeshSurface;
     private int worldSeed;
     private int generatedWorldSize;
+    private int nextEarthDebrisProjectileId;
     private bool hasWorldSeed;
     private Vector3Int magicOrbVoxelPosition;
     private bool hasMagicOrbVoxel;
     private bool isMatchFinished;
+    private bool isNavigationReady;
+    private bool isNavMeshRebuildRequested;
 
     private struct RewardState
     {
@@ -132,6 +168,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         }
 
         Instance = this;
+        EnsureNavMeshSurface();
         ApplyWorldSize(worldSize);
     }
 
@@ -169,6 +206,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         if (newMasterClient.IsLocal)
         {
             EnsureWorldConfiguration();
+            RequestNavMeshRebuild();
         }
     }
 
@@ -317,7 +355,35 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             SendOptions.SendReliable);
     }
 
-    public void SendMonsterState(int monsterId, Vector3 position)
+    public void RequestFireEarthDebris(Vector3 origin, Vector3 direction)
+    {
+        if (isMatchFinished || !IsGenerated || direction.sqrMagnitude <= Mathf.Epsilon ||
+            PhotonNetwork.LocalPlayer == null)
+        {
+            return;
+        }
+
+        if (PhotonNetwork.IsMasterClient)
+        {
+            TryFireEarthDebrisOnMaster(PhotonNetwork.LocalPlayer.ActorNumber, origin, direction);
+            return;
+        }
+
+        PhotonNetwork.RaiseEvent(
+            GameplayEventCodes.FireEarthDebrisRequest,
+            new object[] { origin, direction.normalized },
+            new RaiseEventOptions { Receivers = ReceiverGroup.MasterClient },
+            SendOptions.SendReliable);
+    }
+
+    public void SendMonsterState(
+        int monsterId,
+        Vector3 position,
+        int currentHealth,
+        bool isRunning,
+        int attackSequence,
+        int hitSequence,
+        bool reliable = false)
     {
         if (!PhotonNetwork.IsMasterClient)
         {
@@ -326,9 +392,34 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
         PhotonNetwork.RaiseEvent(
             GameplayEventCodes.MonsterState,
-            new object[] { monsterId, position },
+            new object[]
+            {
+                monsterId,
+                position,
+                currentHealth,
+                isRunning,
+                attackSequence,
+                hitSequence
+            },
             new RaiseEventOptions { Receivers = ReceiverGroup.Others },
-            SendOptions.SendUnreliable);
+            reliable ? SendOptions.SendReliable : SendOptions.SendUnreliable);
+    }
+
+    public bool TryGetNavigationPosition(Vector3 position, out Vector3 navigationPosition)
+    {
+        navigationPosition = default;
+
+        if (!isNavigationReady || !NavMesh.SamplePosition(
+                position,
+                out NavMeshHit navMeshHit,
+                navMeshSampleDistance,
+                NavMesh.AllAreas))
+        {
+            return false;
+        }
+
+        navigationPosition = navMeshHit.position;
+        return true;
     }
 
     public bool IsVoxelPresent(Vector3Int voxelPosition)
@@ -360,6 +451,18 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
                 break;
             case GameplayEventCodes.MonsterState:
                 HandleMonsterState(photonEvent.CustomData);
+                break;
+            case GameplayEventCodes.FireEarthDebrisRequest:
+                HandleFireEarthDebrisRequest(photonEvent);
+                break;
+            case GameplayEventCodes.SpawnEarthDebrisProjectile:
+                HandleSpawnEarthDebrisProjectile(photonEvent.CustomData);
+                break;
+            case GameplayEventCodes.RemoveEarthDebrisProjectile:
+                RemoveEarthDebrisProjectile((int)photonEvent.CustomData);
+                break;
+            case GameplayEventCodes.MonsterDestroyed:
+                HandleMonsterDestroyed(photonEvent.CustomData);
                 break;
             case GameplayEventCodes.MatchFinished:
                 HandleMatchFinished(photonEvent.CustomData);
@@ -424,6 +527,69 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         transform.position = worldOrigin;
     }
 
+    private void EnsureNavMeshSurface()
+    {
+        if (navMeshSurface == null)
+        {
+            navMeshSurface = GetComponent<NavMeshSurface>();
+
+            if (navMeshSurface == null)
+            {
+                navMeshSurface = gameObject.AddComponent<NavMeshSurface>();
+            }
+        }
+
+        navMeshSurface.agentTypeID = enemyNavMeshAgentTypeId;
+        navMeshSurface.collectObjects = CollectObjects.Children;
+        navMeshSurface.useGeometry = NavMeshCollectGeometry.PhysicsColliders;
+        navMeshSurface.layerMask = ~0;
+    }
+
+    private void RequestNavMeshRebuild()
+    {
+        if (!PhotonNetwork.IsMasterClient || !IsGenerated || navMeshRebuildRoutine != null)
+        {
+            return;
+        }
+
+        navMeshRebuildRoutine = StartCoroutine(RebuildNavMesh());
+    }
+
+    private IEnumerator RebuildNavMesh()
+    {
+        yield return new WaitForEndOfFrame();
+
+        if (navMeshRebuildDelay > 0f)
+        {
+            yield return new WaitForSeconds(navMeshRebuildDelay);
+        }
+
+        navMeshRebuildRoutine = null;
+
+        if (!PhotonNetwork.IsMasterClient || !IsGenerated)
+        {
+            yield break;
+        }
+
+        EnsureNavMeshSurface();
+        Physics.SyncTransforms();
+        navMeshSurface.BuildNavMesh();
+        isNavigationReady = navMeshSurface.navMeshData != null;
+    }
+
+    private void ResetSessionEarthDebrisOnMaster()
+    {
+        if (!PhotonNetwork.IsMasterClient)
+        {
+            return;
+        }
+
+        foreach (PlayerStats playerStats in FindObjectsByType<PlayerStats>(FindObjectsSortMode.None))
+        {
+            playerStats.ClearEarthDebrisOnMaster();
+        }
+    }
+
     private static int CalculateWorldSizeForPlayerCount(int playerCount)
     {
         int cappedPlayerCount = Mathf.Clamp(playerCount, 1, PlayerCountAtMaximumWorldSize);
@@ -484,6 +650,8 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
         IsGenerated = true;
         generationRoutine = null;
+        ResetSessionEarthDebrisOnMaster();
+        RequestNavMeshRebuild();
     }
 
     private void CreateEarthVoxel(Vector3Int voxelPosition)
@@ -570,6 +738,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
         DestroyEarthVoxel(voxelPosition);
         SpawnEarthDestroyEffect(GetVoxelCenter(voxelPosition));
+        RequestNavMeshRebuild();
     }
 
     private void SpawnVoxelContent(
@@ -579,10 +748,21 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     {
         VoxelContent content = GetVoxelContent(voxelPosition);
 
+        SpawnReward(
+            GetEarthDebrisRewardId(voxelPosition),
+            VoxelContent.EarthDebris,
+            earthDebrisPerDestroyedVoxel,
+            GetVoxelCenter(voxelPosition),
+            finderActorNumber,
+            isPublicReward);
+
         switch (content)
         {
             case VoxelContent.Monster:
-                SpawnMonster(GetVoxelId(voxelPosition), GetVoxelCenter(voxelPosition));
+                SpawnMonster(
+                    GetVoxelId(voxelPosition),
+                    GetVoxelCenter(voxelPosition),
+                    finderActorNumber);
                 break;
             case VoxelContent.Water:
                 SpawnReward(
@@ -649,13 +829,18 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             SendOptions.SendReliable);
     }
 
-    private void SpawnMonster(int monsterId, Vector3 position)
+    private void SpawnMonster(int monsterId, Vector3 position, int targetActorNumber)
     {
-        CreateMonsterObject(monsterId, position);
+        int prefabIndex = GetEnemyPrefabIndex(monsterId);
+        CreateMonsterObject(
+            monsterId,
+            position,
+            GetEnemyPrefab(prefabIndex),
+            targetActorNumber);
 
         PhotonNetwork.RaiseEvent(
             GameplayEventCodes.SpawnMonster,
-            new object[] { monsterId, position },
+            new object[] { monsterId, position, prefabIndex, targetActorNumber },
             new RaiseEventOptions { Receivers = ReceiverGroup.Others },
             SendOptions.SendReliable);
     }
@@ -678,6 +863,61 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         }
 
         TryCollectRewardOnMaster(photonEvent.Sender, rewardId);
+    }
+
+    private void HandleFireEarthDebrisRequest(EventData photonEvent)
+    {
+        if (!PhotonNetwork.IsMasterClient || photonEvent.CustomData is not object[] data ||
+            data.Length != 2 || data[0] is not Vector3 origin || data[1] is not Vector3 direction)
+        {
+            return;
+        }
+
+        TryFireEarthDebrisOnMaster(photonEvent.Sender, origin, direction);
+    }
+
+    private void TryFireEarthDebrisOnMaster(int actorNumber, Vector3 origin, Vector3 direction)
+    {
+        if (!PhotonNetwork.IsMasterClient || isMatchFinished || !IsGenerated ||
+            direction.sqrMagnitude <= Mathf.Epsilon)
+        {
+            return;
+        }
+
+        PlayerStats playerStats = PlayerStats.FindForActorNumber(actorNumber);
+
+        if (playerStats == null || !playerStats.IsAlive ||
+            Vector3.Distance(playerStats.transform.position, origin) >
+            maximumEarthDebrisShotOriginDistance)
+        {
+            return;
+        }
+
+        double currentTime = PhotonNetwork.Time;
+
+        if (nextEarthDebrisShotTimeByActor.TryGetValue(actorNumber, out double nextShotTime) &&
+            currentTime < nextShotTime)
+        {
+            return;
+        }
+
+        if (!playerStats.TrySpendEarthDebrisOnMaster(earthDebrisCostPerShot))
+        {
+            return;
+        }
+
+        nextEarthDebrisShotTimeByActor[actorNumber] =
+            currentTime + earthDebrisShotCooldown;
+
+        int projectileId = ++nextEarthDebrisProjectileId;
+        Vector3 normalizedDirection = direction.normalized;
+        CreateEarthDebrisProjectile(projectileId, actorNumber, origin, normalizedDirection, true);
+
+        PhotonNetwork.RaiseEvent(
+            GameplayEventCodes.SpawnEarthDebrisProjectile,
+            new object[] { projectileId, actorNumber, origin, normalizedDirection },
+            new RaiseEventOptions { Receivers = ReceiverGroup.Others },
+            SendOptions.SendReliable);
     }
 
     private void TryCollectRewardOnMaster(int actorNumber, int rewardId)
@@ -729,6 +969,10 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         {
             playerStats.AddCrystalsOnMaster(reward.Amount);
         }
+        else if (reward.Content == VoxelContent.EarthDebris)
+        {
+            playerStats.AddEarthDebrisOnMaster(reward.Amount);
+        }
 
         RemoveReward(rewardId);
 
@@ -762,17 +1006,23 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
     private void HandleSpawnMonster(object eventData)
     {
-        if (eventData is not object[] data || data.Length != 2)
+        if (eventData is not object[] data || data.Length < 2)
         {
             return;
         }
 
-        CreateMonsterObject((int)data[0], (Vector3)data[1]);
+        int prefabIndex = data.Length >= 3 ? (int)data[2] : -1;
+        int targetActorNumber = data.Length >= 4 ? (int)data[3] : 0;
+        CreateMonsterObject(
+            (int)data[0],
+            (Vector3)data[1],
+            GetEnemyPrefab(prefabIndex),
+            targetActorNumber);
     }
 
     private void HandleMonsterState(object eventData)
     {
-        if (eventData is not object[] data || data.Length != 2)
+        if (eventData is not object[] data || data.Length != 6)
         {
             return;
         }
@@ -781,8 +1031,40 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
         if (monsters.TryGetValue(monsterId, out WorldMonster monster))
         {
-            monster.ApplyNetworkPosition((Vector3)data[1]);
+            monster.ApplyNetworkState(
+                (Vector3)data[1],
+                (int)data[2],
+                (bool)data[3],
+                (int)data[4],
+                (int)data[5]);
         }
+    }
+
+    private void HandleSpawnEarthDebrisProjectile(object eventData)
+    {
+        if (eventData is not object[] data || data.Length != 4)
+        {
+            return;
+        }
+
+        CreateEarthDebrisProjectile(
+            (int)data[0],
+            (int)data[1],
+            (Vector3)data[2],
+            (Vector3)data[3],
+            false);
+    }
+
+    private void HandleMonsterDestroyed(object eventData)
+    {
+        if (eventData is not object[] data || data.Length != 2 || data[0] is not int monsterId ||
+            data[1] is not float deathBodyDestroyDelay ||
+            !monsters.TryGetValue(monsterId, out WorldMonster monster) || monster == null)
+        {
+            return;
+        }
+
+        monster.BeginDeath(deathBodyDestroyDelay);
     }
 
     private void HandleDeveloperMagicOrbRequest()
@@ -847,7 +1129,11 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         rewardObjects.Add(rewardId, pickup);
     }
 
-    private void CreateMonsterObject(int monsterId, Vector3 position)
+    private void CreateMonsterObject(
+        int monsterId,
+        Vector3 position,
+        GameObject enemyPrefab,
+        int targetActorNumber)
     {
         if (monsters.ContainsKey(monsterId))
         {
@@ -855,8 +1141,9 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         }
 
         GameObject monsterObject = new GameObject($"Monster_{monsterId}");
+        monsterObject.transform.SetParent(transform, true);
         WorldMonster monster = monsterObject.AddComponent<WorldMonster>();
-        monster.Initialize(this, monsterId, position, monsterPrefab);
+        monster.Initialize(this, monsterId, position, enemyPrefab, targetActorNumber);
         monsters.Add(monsterId, monster);
     }
 
@@ -867,8 +1154,213 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             VoxelContent.Water => waterPrefab,
             VoxelContent.Crystals => crystalPrefab,
             VoxelContent.MagicOrb => magicOrbPrefab,
+            VoxelContent.EarthDebris => earthDebrisPrefab,
             _ => null
         };
+    }
+
+    private int GetEnemyPrefabIndex(int monsterId)
+    {
+        if (enemyPrefabs == null || enemyPrefabs.Length == 0)
+        {
+            return -1;
+        }
+
+        int firstValidIndex = -1;
+        int validPrefabCount = 0;
+
+        for (int index = 0; index < enemyPrefabs.Length; index++)
+        {
+            if (enemyPrefabs[index] == null)
+            {
+                continue;
+            }
+
+            if (firstValidIndex < 0)
+            {
+                firstValidIndex = index;
+            }
+
+            validPrefabCount++;
+        }
+
+        if (validPrefabCount == 0)
+        {
+            return -1;
+        }
+
+        int selectedValidIndex = Mathf.Abs(monsterId) % validPrefabCount;
+
+        for (int index = 0; index < enemyPrefabs.Length; index++)
+        {
+            if (enemyPrefabs[index] == null)
+            {
+                continue;
+            }
+
+            if (selectedValidIndex-- == 0)
+            {
+                return index;
+            }
+        }
+
+        return firstValidIndex;
+    }
+
+    private GameObject GetEnemyPrefab(int prefabIndex)
+    {
+        if (enemyPrefabs != null && prefabIndex >= 0 && prefabIndex < enemyPrefabs.Length &&
+            enemyPrefabs[prefabIndex] != null)
+        {
+            return enemyPrefabs[prefabIndex];
+        }
+
+        return monsterPrefab;
+    }
+
+    private void CreateEarthDebrisProjectile(
+        int projectileId,
+        int ownerActorNumber,
+        Vector3 position,
+        Vector3 direction,
+        bool isAuthoritative)
+    {
+        if (earthDebrisProjectiles.ContainsKey(projectileId))
+        {
+            return;
+        }
+
+        GameObject projectileObject = new GameObject($"EarthDebrisProjectile_{projectileId}");
+        projectileObject.transform.SetParent(transform, true);
+        EarthDebrisProjectile projectile = projectileObject.AddComponent<EarthDebrisProjectile>();
+        projectile.Initialize(
+            this,
+            projectileId,
+            ownerActorNumber,
+            position,
+            direction,
+            earthDebrisPrefab,
+            isAuthoritative);
+        earthDebrisProjectiles.Add(projectileId, projectile);
+    }
+
+    public bool TryGetEarthDebrisProjectileImpact(
+        Vector3 start,
+        Vector3 end,
+        out WorldMonster hitMonster)
+    {
+        hitMonster = null;
+        Vector3 segment = end - start;
+        float segmentLength = segment.magnitude;
+
+        if (segmentLength <= Mathf.Epsilon)
+        {
+            return false;
+        }
+
+        float closestEarthDistance = float.PositiveInfinity;
+        RaycastHit[] hits = Physics.RaycastAll(
+            start,
+            segment / segmentLength,
+            segmentLength,
+            ~0,
+            QueryTriggerInteraction.Ignore);
+
+        foreach (RaycastHit hit in hits)
+        {
+            if (hit.collider != null && hit.collider.GetComponentInParent<EarthVoxel>() != null)
+            {
+                closestEarthDistance = Mathf.Min(closestEarthDistance, hit.distance);
+            }
+        }
+
+        float closestMonsterDistance = float.PositiveInfinity;
+
+        foreach (WorldMonster monster in monsters.Values)
+        {
+            if (monster != null && monster.IsAlive &&
+                monster.TryGetProjectileHitDistance(start, end, out float hitDistance) &&
+                hitDistance < closestMonsterDistance)
+            {
+                closestMonsterDistance = hitDistance;
+                hitMonster = monster;
+            }
+        }
+
+        if (hitMonster != null && closestMonsterDistance <= closestEarthDistance)
+        {
+            return true;
+        }
+
+        hitMonster = null;
+        return !float.IsPositiveInfinity(closestEarthDistance);
+    }
+
+    public void ResolveEarthDebrisProjectileImpactOnMaster(
+        int projectileId,
+        int ownerActorNumber,
+        WorldMonster hitMonster)
+    {
+        if (!PhotonNetwork.IsMasterClient)
+        {
+            return;
+        }
+
+        if (hitMonster != null)
+        {
+            hitMonster.TakeDamageOnMaster(earthDebrisDamage, ownerActorNumber);
+        }
+
+        RemoveEarthDebrisProjectile(projectileId);
+
+        PhotonNetwork.RaiseEvent(
+            GameplayEventCodes.RemoveEarthDebrisProjectile,
+            projectileId,
+            new RaiseEventOptions { Receivers = ReceiverGroup.Others },
+            SendOptions.SendReliable);
+    }
+
+    public void DestroyMonsterOnMaster(int monsterId, int defeatingActorNumber)
+    {
+        if (!PhotonNetwork.IsMasterClient || !monsters.TryGetValue(monsterId, out WorldMonster monster) ||
+            monster == null || monster.IsDying)
+        {
+            return;
+        }
+
+        PlayerStats defeatingPlayer = PlayerStats.FindForActorNumber(defeatingActorNumber);
+
+        if (defeatingPlayer != null)
+        {
+            defeatingPlayer.RecordMonsterDestroyedOnMaster();
+        }
+
+        float deathBodyDestroyDelay = monster.DeathBodyDestroyDelay;
+        monster.BeginDeath(deathBodyDestroyDelay);
+
+        PhotonNetwork.RaiseEvent(
+            GameplayEventCodes.MonsterDestroyed,
+            new object[] { monsterId, deathBodyDestroyDelay },
+            new RaiseEventOptions { Receivers = ReceiverGroup.Others },
+            SendOptions.SendReliable);
+    }
+
+    private void RemoveEarthDebrisProjectile(int projectileId)
+    {
+        if (earthDebrisProjectiles.Remove(projectileId, out EarthDebrisProjectile projectile) &&
+            projectile != null)
+        {
+            Destroy(projectile.gameObject);
+        }
+    }
+
+    public void NotifyMonsterBodyDestroyed(int monsterId, WorldMonster monster)
+    {
+        if (monsters.TryGetValue(monsterId, out WorldMonster registeredMonster) &&
+            registeredMonster == monster)
+        {
+            monsters.Remove(monsterId);
+        }
     }
 
     private void RemoveReward(int rewardId)
@@ -909,6 +1401,11 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         return voxelPosition.x +
             (voxelPosition.y * worldSize) +
             (voxelPosition.z * worldSize * worldSize);
+    }
+
+    private int GetEarthDebrisRewardId(Vector3Int voxelPosition)
+    {
+        return -2 - GetVoxelId(voxelPosition);
     }
 
     private int GetDeterministicValue(Vector3Int voxelPosition, int salt)
@@ -1037,6 +1534,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
         foreach (PlayerStats playerStats in FindObjectsByType<PlayerStats>(FindObjectsSortMode.None))
         {
+            playerStats.ClearEarthDebrisOnMaster();
             Player player = playerStats.photonView.Owner;
 
             if (player == null)
@@ -1139,6 +1637,19 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         hasMagicOrbVoxel = false;
         destroyedVoxelIds.Clear();
         rewards.Clear();
+        nextEarthDebrisShotTimeByActor.Clear();
+        isNavigationReady = false;
+
+        if (navMeshRebuildRoutine != null)
+        {
+            StopCoroutine(navMeshRebuildRoutine);
+            navMeshRebuildRoutine = null;
+        }
+
+        if (navMeshSurface != null)
+        {
+            navMeshSurface.RemoveData();
+        }
 
         if (earthVoxelObjects != null)
         {
@@ -1167,8 +1678,17 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             }
         }
 
+        foreach (EarthDebrisProjectile projectile in earthDebrisProjectiles.Values)
+        {
+            if (projectile != null)
+            {
+                Destroy(projectile.gameObject);
+            }
+        }
+
         rewardObjects.Clear();
         monsters.Clear();
+        earthDebrisProjectiles.Clear();
         earthVoxelObjects = null;
     }
 
@@ -1310,26 +1830,34 @@ public sealed class WorldRewardPickup : MonoBehaviour
     }
 }
 
-public sealed class WorldMonster : MonoBehaviour
+public sealed class EarthDebrisProjectile : MonoBehaviour
 {
-    private const float PositionSyncInterval = 0.1f;
+    private const float FallbackVisualScale = 0.16f;
 
     private ProceduralVoxelWorld world;
-    private int monsterId;
-    private Vector3 networkPosition;
-    private float nextPositionSyncTime;
-    private float nextAttackTime;
+    private int projectileId;
+    private int ownerActorNumber;
+    private Vector3 direction;
+    private float remainingLifetime;
+    private bool isAuthoritative;
 
     public void Initialize(
         ProceduralVoxelWorld owningWorld,
         int id,
+        int owner,
         Vector3 position,
-        GameObject visualPrefab)
+        Vector3 shotDirection,
+        GameObject visualPrefab,
+        bool authoritative)
     {
         world = owningWorld;
-        monsterId = id;
+        projectileId = id;
+        ownerActorNumber = owner;
+        direction = shotDirection.normalized;
+        remainingLifetime = owningWorld.EarthDebrisProjectileLifetime;
+        isAuthoritative = authoritative;
         transform.position = position;
-        networkPosition = position;
+        transform.rotation = Quaternion.LookRotation(direction);
 
         if (visualPrefab != null)
         {
@@ -1337,88 +1865,671 @@ public sealed class WorldMonster : MonoBehaviour
             visualInstance.transform.localPosition = Vector3.zero;
             visualInstance.transform.localRotation = Quaternion.identity;
 
-            Collider[] colliders = visualInstance.GetComponentsInChildren<Collider>();
-
-            foreach (Collider collider in colliders)
+            foreach (Collider collider in visualInstance.GetComponentsInChildren<Collider>(true))
             {
                 collider.enabled = false;
             }
         }
         else
         {
-            GameObject visual = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            GameObject visual = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             visual.name = "Visual";
             visual.transform.SetParent(transform, false);
-            visual.transform.localScale = new Vector3(0.65f, 0.65f, 0.65f);
+            visual.transform.localScale = Vector3.one * FallbackVisualScale;
             Destroy(visual.GetComponent<Collider>());
-            visual.GetComponent<Renderer>().material.color = new Color(0.85f, 0.15f, 0.15f);
+            visual.GetComponent<Renderer>().material.color = new Color(0.45f, 0.26f, 0.1f);
         }
-    }
-
-    public void ApplyNetworkPosition(Vector3 position)
-    {
-        networkPosition = position;
     }
 
     private void Update()
     {
-        if (!PhotonNetwork.IsMasterClient)
+        if (world == null)
         {
-            transform.position = Vector3.Lerp(transform.position, networkPosition, Time.deltaTime * 12f);
+            Destroy(gameObject);
             return;
         }
 
-        PlayerStats target = FindNearestLivingPlayer();
+        float travelDistance = world.EarthDebrisProjectileSpeed * Time.deltaTime;
+        Vector3 nextPosition = transform.position + (direction * travelDistance);
+
+        if (isAuthoritative && world.TryGetEarthDebrisProjectileImpact(
+                transform.position,
+                nextPosition,
+                out WorldMonster hitMonster))
+        {
+            transform.position = nextPosition;
+            world.ResolveEarthDebrisProjectileImpactOnMaster(
+                projectileId,
+                ownerActorNumber,
+                hitMonster);
+            return;
+        }
+
+        transform.position = nextPosition;
+        remainingLifetime -= Time.deltaTime;
+
+        if (remainingLifetime > 0f)
+        {
+            return;
+        }
+
+        if (isAuthoritative)
+        {
+            world.ResolveEarthDebrisProjectileImpactOnMaster(
+                projectileId,
+                ownerActorNumber,
+                null);
+        }
+        else
+        {
+            Destroy(gameObject);
+        }
+    }
+}
+
+public sealed class WorldMonsterHealthBar : MonoBehaviour
+{
+    private const float Width = 0.9f;
+    private const float Height = 0.12f;
+
+    private LineRenderer backgroundLine;
+    private LineRenderer fillLine;
+    private Material material;
+
+    public void Initialize(Transform anchor, Vector3 localOffset)
+    {
+        transform.SetParent(anchor, false);
+        transform.localPosition = localOffset;
+        backgroundLine = CreateLine("Background", new Color(0.18f, 0.03f, 0.03f), 10);
+        fillLine = CreateLine("Fill", new Color(0.2f, 0.9f, 0.25f), 11);
+        SetNormalizedHealth(1f);
+    }
+
+    public void SetNormalizedHealth(float normalizedHealth)
+    {
+        if (fillLine == null)
+        {
+            return;
+        }
+
+        float clampedHealth = Mathf.Clamp01(normalizedHealth);
+        fillLine.SetPosition(0, new Vector3(-Width * 0.5f, 0f, -0.002f));
+        fillLine.SetPosition(
+            1,
+            new Vector3((-Width * 0.5f) + (Width * clampedHealth), 0f, -0.002f));
+    }
+
+    private void LateUpdate()
+    {
+        Camera viewerCamera = GetViewerCamera();
+
+        if (viewerCamera == null)
+        {
+            return;
+        }
+
+        Vector3 directionToCamera = viewerCamera.transform.position - transform.position;
+
+        if (directionToCamera.sqrMagnitude > Mathf.Epsilon)
+        {
+            transform.rotation = Quaternion.LookRotation(directionToCamera.normalized, Vector3.up);
+        }
+    }
+
+    private LineRenderer CreateLine(string lineName, Color color, int sortingOrder)
+    {
+        if (material == null)
+        {
+            Shader shader = Shader.Find("Sprites/Default");
+
+            if (shader == null)
+            {
+                shader = Shader.Find("Universal Render Pipeline/Unlit");
+            }
+
+            if (shader != null)
+            {
+                material = new Material(shader);
+            }
+        }
+
+        GameObject lineObject = new GameObject(lineName);
+        lineObject.transform.SetParent(transform, false);
+        LineRenderer line = lineObject.AddComponent<LineRenderer>();
+        line.useWorldSpace = false;
+        line.positionCount = 2;
+        line.startWidth = Height;
+        line.endWidth = Height;
+        line.startColor = color;
+        line.endColor = color;
+        line.alignment = LineAlignment.TransformZ;
+        line.sortingOrder = sortingOrder;
+
+        if (material != null)
+        {
+            line.material = material;
+        }
+
+        line.SetPosition(0, new Vector3(-Width * 0.5f, 0f, 0f));
+        line.SetPosition(1, new Vector3(Width * 0.5f, 0f, 0f));
+        return line;
+    }
+
+    private static Camera GetViewerCamera()
+    {
+        if (PlayerStats.LocalPlayer != null)
+        {
+            NetworkPlayerController localController =
+                PlayerStats.LocalPlayer.GetComponent<NetworkPlayerController>();
+
+            if (localController != null && localController.LocalPlayerCamera != null)
+            {
+                return localController.LocalPlayerCamera;
+            }
+        }
+
+        return Camera.main;
+    }
+
+    private void OnDestroy()
+    {
+        if (material != null)
+        {
+            Destroy(material);
+        }
+    }
+}
+
+public sealed class WorldMonster : MonoBehaviour
+{
+    private const float PositionSyncInterval = 0.1f;
+    private const float RemotePositionLerpSpeed = 12f;
+
+    private ProceduralVoxelWorld world;
+    private EnemyDefinition definition;
+    private Animator animator;
+    private NavMeshAgent navMeshAgent;
+    private WorldMonsterHealthBar healthBar;
+    private int monsterId;
+    private int targetActorNumber;
+    private int currentHealth;
+    private int attackSequence;
+    private int receivedAttackSequence;
+    private int hitSequence;
+    private int receivedHitSequence;
+    private Vector3 networkPosition;
+    private float nextPositionSyncTime;
+    private float nextAttackTime;
+    private bool isRunning;
+    private bool isDying;
+    private bool hasRunningParameter;
+    private bool hasAttackTrigger;
+    private bool hasHitTrigger;
+    private bool hasDeathTrigger;
+
+    public bool IsAlive => currentHealth > 0;
+    public bool IsDying => isDying;
+    public float DeathBodyDestroyDelay => definition != null
+        ? definition.DeathBodyDestroyDelay
+        : 2f;
+
+    public void Initialize(
+        ProceduralVoxelWorld owningWorld,
+        int id,
+        Vector3 position,
+        GameObject visualPrefab,
+        int discoveringActorNumber)
+    {
+        world = owningWorld;
+        monsterId = id;
+        targetActorNumber = discoveringActorNumber;
+        transform.position = position;
+        networkPosition = position;
+
+        GameObject visualInstance = CreateVisual(visualPrefab);
+        definition = visualInstance.GetComponentInChildren<EnemyDefinition>(true);
+
+        if (definition == null)
+        {
+            definition = visualInstance.AddComponent<EnemyDefinition>();
+        }
+
+        animator = definition.ResolveAnimator();
+        CacheAnimationParameters();
+        currentHealth = definition.MaximumHealth;
+
+        GameObject healthBarObject = new GameObject("HealthBar");
+        healthBar = healthBarObject.AddComponent<WorldMonsterHealthBar>();
+        healthBar.Initialize(
+            definition.ResolveHealthBarAnchor(),
+            definition.HealthBarLocalOffset);
+        healthBar.SetNormalizedHealth(1f);
+        SetRunningAnimation(true);
+    }
+
+    public void ApplyNetworkState(
+        Vector3 position,
+        int health,
+        bool running,
+        int synchronizedAttackSequence,
+        int synchronizedHitSequence)
+    {
+        if (isDying)
+        {
+            return;
+        }
+
+        networkPosition = position;
+        currentHealth = Mathf.Max(0, health);
+        UpdateHealthBar();
+        SetRunningAnimation(running);
+
+        if (synchronizedAttackSequence > receivedAttackSequence)
+        {
+            TriggerAttackAnimation();
+            receivedAttackSequence = synchronizedAttackSequence;
+        }
+
+        if (synchronizedHitSequence > receivedHitSequence)
+        {
+            TriggerHitAnimation();
+            receivedHitSequence = synchronizedHitSequence;
+        }
+    }
+
+    public bool TryGetProjectileHitDistance(
+        Vector3 start,
+        Vector3 end,
+        out float hitDistance)
+    {
+        hitDistance = 0f;
+
+        if (!IsAlive || definition == null)
+        {
+            return false;
+        }
+
+        Vector3 segment = end - start;
+        float segmentLength = segment.magnitude;
+
+        if (segmentLength <= Mathf.Epsilon)
+        {
+            return false;
+        }
+
+        Vector3 center = transform.position + (Vector3.up * (definition.AgentHeight * 0.5f));
+        float fraction = Mathf.Clamp01(
+            Vector3.Dot(center - start, segment) / segment.sqrMagnitude);
+        Vector3 closestPoint = start + (segment * fraction);
+
+        if ((center - closestPoint).sqrMagnitude >
+            definition.ProjectileHitRadius * definition.ProjectileHitRadius)
+        {
+            return false;
+        }
+
+        hitDistance = segmentLength * fraction;
+        return true;
+    }
+
+    public void TakeDamageOnMaster(int damage, int defeatingActorNumber)
+    {
+        if (!PhotonNetwork.IsMasterClient || !IsAlive || damage <= 0)
+        {
+            return;
+        }
+
+        currentHealth = Mathf.Max(0, currentHealth - damage);
+        UpdateHealthBar();
+
+        if (!IsAlive)
+        {
+            world.DestroyMonsterOnMaster(monsterId, defeatingActorNumber);
+            return;
+        }
+
+        hitSequence++;
+        TriggerHitAnimation();
+        SendState(true);
+    }
+
+    public void BeginDeath(float deathBodyDestroyDelay)
+    {
+        if (isDying)
+        {
+            return;
+        }
+
+        isDying = true;
+        currentHealth = 0;
+        StopAgent();
+
+        if (navMeshAgent != null && navMeshAgent.enabled)
+        {
+            navMeshAgent.enabled = false;
+        }
+
+        SetRunningAnimation(false);
+        TriggerDeathAnimation();
+
+        if (healthBar != null)
+        {
+            healthBar.gameObject.SetActive(false);
+        }
+
+        Destroy(gameObject, Mathf.Max(0f, deathBodyDestroyDelay));
+    }
+
+    private GameObject CreateVisual(GameObject visualPrefab)
+    {
+        if (visualPrefab != null)
+        {
+            GameObject visualInstance = Instantiate(visualPrefab, transform);
+            visualInstance.transform.localPosition = Vector3.zero;
+            visualInstance.transform.localRotation = Quaternion.identity;
+
+            foreach (Collider collider in visualInstance.GetComponentsInChildren<Collider>(true))
+            {
+                collider.enabled = false;
+            }
+
+            foreach (NavMeshAgent prefabAgent in visualInstance.GetComponentsInChildren<NavMeshAgent>(true))
+            {
+                prefabAgent.enabled = false;
+            }
+
+            return visualInstance;
+        }
+
+        GameObject visual = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+        visual.name = "Visual";
+        visual.transform.SetParent(transform, false);
+        visual.transform.localScale = new Vector3(0.65f, 0.65f, 0.65f);
+        Destroy(visual.GetComponent<Collider>());
+        visual.GetComponent<Renderer>().material.color = new Color(0.85f, 0.15f, 0.15f);
+        return visual;
+    }
+
+    private void Update()
+    {
+        if (isDying)
+        {
+            return;
+        }
+
+        if (!PhotonNetwork.IsMasterClient)
+        {
+            UpdateRemoteMonster();
+            return;
+        }
+
+        UpdateAuthoritativeMonster();
+    }
+
+    private void UpdateRemoteMonster()
+    {
+        if (navMeshAgent != null && navMeshAgent.enabled)
+        {
+            navMeshAgent.enabled = false;
+        }
+
+        Vector3 movement = networkPosition - transform.position;
+
+        if (movement.sqrMagnitude > 0.0001f)
+        {
+            Quaternion targetRotation = Quaternion.LookRotation(movement.normalized, Vector3.up);
+            transform.rotation = Quaternion.Slerp(
+                transform.rotation,
+                targetRotation,
+                Time.deltaTime * RemotePositionLerpSpeed);
+        }
+
+        transform.position = Vector3.Lerp(
+            transform.position,
+            networkPosition,
+            Time.deltaTime * RemotePositionLerpSpeed);
+    }
+
+    private void UpdateAuthoritativeMonster()
+    {
+        PlayerStats target = FindDiscoveringPlayer();
 
         if (target == null)
         {
+            StopAgent();
+            SetRunningAnimation(false);
+            SynchronizePositionWhenDue();
             return;
         }
 
-        Vector3 targetPosition = target.transform.position;
-        targetPosition.y = transform.position.y;
-        transform.position = Vector3.MoveTowards(
-            transform.position,
-            targetPosition,
-            world.MonsterMoveSpeed * Time.deltaTime);
-
-        if (Vector3.Distance(transform.position, target.transform.position) <= world.MonsterAttackDistance &&
-            Time.time >= nextAttackTime)
+        if (CanAttack(target))
         {
-            target.TakeDamageOnMaster(world.MonsterDamage);
-            nextAttackTime = Time.time + world.MonsterAttackInterval;
+            StopAgent();
+            FaceTarget(target.transform.position);
+            SetRunningAnimation(false);
+
+            if (Time.time >= nextAttackTime)
+            {
+                target.TakeDamageOnMaster(definition.AttackDamage);
+                nextAttackTime = Time.time + definition.AttackCooldown;
+                attackSequence++;
+                TriggerAttackAnimation();
+                SendState(true);
+            }
+
+            SynchronizePositionWhenDue();
+            return;
         }
 
+        MoveAlongNavMeshToTarget(target);
+        SynchronizePositionWhenDue();
+    }
+
+    private PlayerStats FindDiscoveringPlayer()
+    {
+        if (targetActorNumber <= 0)
+        {
+            return null;
+        }
+
+        PlayerStats target = PlayerStats.FindForActorNumber(targetActorNumber);
+        return target != null && target.IsAlive ? target : null;
+    }
+
+    private bool CanAttack(PlayerStats target)
+    {
+        if (Vector3.Distance(transform.position, target.transform.position) > definition.AttackDistance)
+        {
+            return false;
+        }
+
+        Vector3 rayOrigin = transform.position + (Vector3.up * (definition.AgentHeight * 0.5f));
+        Vector3 targetPoint = target.transform.position + (Vector3.up * 0.8f);
+        Vector3 segment = targetPoint - rayOrigin;
+        float segmentLength = segment.magnitude;
+
+        if (segmentLength <= Mathf.Epsilon)
+        {
+            return true;
+        }
+
+        foreach (RaycastHit hit in Physics.RaycastAll(
+                     rayOrigin,
+                     segment / segmentLength,
+                     segmentLength,
+                     ~0,
+                     QueryTriggerInteraction.Ignore))
+        {
+            if (hit.collider != null && hit.collider.GetComponentInParent<EarthVoxel>() != null)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private void MoveAlongNavMeshToTarget(PlayerStats target)
+    {
+        if (!TryEnsureNavMeshAgent() ||
+            !world.TryGetNavigationPosition(target.transform.position, out Vector3 destination))
+        {
+            StopAgent();
+            SetRunningAnimation(false);
+            return;
+        }
+
+        navMeshAgent.isStopped = false;
+        navMeshAgent.SetDestination(destination);
+        SetRunningAnimation(true);
+    }
+
+    private bool TryEnsureNavMeshAgent()
+    {
+        if (!world.TryGetNavigationPosition(transform.position, out Vector3 navigationPosition))
+        {
+            return false;
+        }
+
+        if (navMeshAgent == null)
+        {
+            transform.position = navigationPosition;
+            navMeshAgent = gameObject.AddComponent<NavMeshAgent>();
+            navMeshAgent.agentTypeID = world.EnemyNavMeshAgentTypeId;
+            navMeshAgent.radius = definition.AgentRadius;
+            navMeshAgent.height = definition.AgentHeight;
+            navMeshAgent.baseOffset = definition.AgentBaseOffset;
+            navMeshAgent.speed = definition.MovementSpeed;
+            navMeshAgent.acceleration = definition.AgentAcceleration;
+            navMeshAgent.angularSpeed = definition.AgentAngularSpeed;
+            navMeshAgent.stoppingDistance = definition.AttackDistance * 0.8f;
+            navMeshAgent.autoBraking = true;
+        }
+        else if (!navMeshAgent.enabled)
+        {
+            transform.position = navigationPosition;
+            navMeshAgent.enabled = true;
+        }
+
+        if (!navMeshAgent.isOnNavMesh)
+        {
+            navMeshAgent.Warp(navigationPosition);
+        }
+
+        return navMeshAgent.isOnNavMesh;
+    }
+
+    private void StopAgent()
+    {
+        if (navMeshAgent == null || !navMeshAgent.enabled || !navMeshAgent.isOnNavMesh)
+        {
+            return;
+        }
+
+        navMeshAgent.isStopped = true;
+        navMeshAgent.ResetPath();
+    }
+
+    private void FaceTarget(Vector3 targetPosition)
+    {
+        Vector3 flatDirection = targetPosition - transform.position;
+        flatDirection.y = 0f;
+
+        if (flatDirection.sqrMagnitude > Mathf.Epsilon)
+        {
+            transform.rotation = Quaternion.LookRotation(flatDirection.normalized, Vector3.up);
+        }
+    }
+
+    private void SynchronizePositionWhenDue()
+    {
         if (Time.time >= nextPositionSyncTime)
         {
-            networkPosition = transform.position;
-            world.SendMonsterState(monsterId, networkPosition);
+            SendState(false);
             nextPositionSyncTime = Time.time + PositionSyncInterval;
         }
     }
 
-    private PlayerStats FindNearestLivingPlayer()
+    private void SendState(bool reliable)
     {
-        PlayerStats closestPlayer = null;
-        float closestDistanceSquared = float.MaxValue;
+        networkPosition = transform.position;
+        world.SendMonsterState(
+            monsterId,
+            networkPosition,
+            currentHealth,
+            isRunning,
+            attackSequence,
+            hitSequence,
+            reliable);
+    }
 
-        foreach (PlayerStats playerStats in FindObjectsByType<PlayerStats>(FindObjectsSortMode.None))
+    private void CacheAnimationParameters()
+    {
+        if (animator == null)
         {
-            if (!playerStats.IsAlive)
-            {
-                continue;
-            }
-
-            float distanceSquared =
-                (playerStats.transform.position - transform.position).sqrMagnitude;
-
-            if (distanceSquared < closestDistanceSquared)
-            {
-                closestDistanceSquared = distanceSquared;
-                closestPlayer = playerStats;
-            }
+            return;
         }
 
-        return closestPlayer;
+        foreach (AnimatorControllerParameter parameter in animator.parameters)
+        {
+            hasRunningParameter |= parameter.type == AnimatorControllerParameterType.Bool &&
+                parameter.name == definition.RunningBoolParameter;
+            hasAttackTrigger |= parameter.type == AnimatorControllerParameterType.Trigger &&
+                parameter.name == definition.AttackTriggerParameter;
+            hasHitTrigger |= parameter.type == AnimatorControllerParameterType.Trigger &&
+                parameter.name == definition.HitTriggerParameter;
+            hasDeathTrigger |= parameter.type == AnimatorControllerParameterType.Trigger &&
+                parameter.name == definition.DeathTriggerParameter;
+        }
+    }
+
+    private void SetRunningAnimation(bool running)
+    {
+        isRunning = running;
+
+        if (animator != null && hasRunningParameter)
+        {
+            animator.SetBool(definition.RunningBoolParameter, running);
+        }
+    }
+
+    private void TriggerAttackAnimation()
+    {
+        if (animator != null && hasAttackTrigger)
+        {
+            animator.SetTrigger(definition.AttackTriggerParameter);
+        }
+    }
+
+    private void TriggerHitAnimation()
+    {
+        if (animator != null && hasHitTrigger)
+        {
+            animator.SetTrigger(definition.HitTriggerParameter);
+        }
+    }
+
+    private void TriggerDeathAnimation()
+    {
+        if (animator != null && hasDeathTrigger)
+        {
+            animator.SetTrigger(definition.DeathTriggerParameter);
+        }
+    }
+
+    private void UpdateHealthBar()
+    {
+        if (healthBar != null && definition != null)
+        {
+            healthBar.SetNormalizedHealth((float)currentHealth / definition.MaximumHealth);
+        }
+    }
+
+    private void OnDestroy()
+    {
+        if (world != null)
+        {
+            world.NotifyMonsterBodyDestroyed(monsterId, this);
+        }
     }
 }

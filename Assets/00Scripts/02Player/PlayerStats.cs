@@ -21,6 +21,7 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
     public int Energy { get; private set; }
     public int Crystals { get; private set; }
     public int Water { get; private set; }
+    public int EarthDebris { get; private set; }
     public int CubesDestroyedThisMatch { get; private set; }
     public int CrystalsFoundThisMatch { get; private set; }
     public int MonstersDestroyedThisMatch { get; private set; }
@@ -152,6 +153,51 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
         }
 
         Water += amount;
+        BroadcastStats();
+    }
+
+    public bool TrySpendEarthDebrisOnMaster(int amount)
+    {
+        EnsureInitialized();
+
+        if (!PhotonNetwork.IsMasterClient || amount <= 0)
+        {
+            return false;
+        }
+
+        if (EarthDebris < amount)
+        {
+            return false;
+        }
+
+        EarthDebris -= amount;
+        BroadcastStats();
+        return true;
+    }
+
+    public void AddEarthDebrisOnMaster(int amount)
+    {
+        EnsureInitialized();
+
+        if (!PhotonNetwork.IsMasterClient || amount <= 0)
+        {
+            return;
+        }
+
+        EarthDebris += amount;
+        BroadcastStats();
+    }
+
+    public void ClearEarthDebrisOnMaster()
+    {
+        EnsureInitialized();
+
+        if (!PhotonNetwork.IsMasterClient || EarthDebris == 0)
+        {
+            return;
+        }
+
+        EarthDebris = 0;
         BroadcastStats();
     }
 
@@ -342,6 +388,7 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
             : default;
         Crystals = savedProgress.Crystals;
         Water = savedProgress.Water;
+        EarthDebris = 0;
         CubesDestroyedThisMatch = 0;
         CrystalsFoundThisMatch = 0;
         MonstersDestroyedThisMatch = 0;
@@ -358,6 +405,7 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
             Energy,
             Crystals,
             Water,
+            EarthDebris,
             CubesDestroyedThisMatch,
             CrystalsFoundThisMatch,
             MonstersDestroyedThisMatch);
@@ -369,6 +417,7 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
         int energy,
         int crystals,
         int water,
+        int earthDebris,
         int cubesDestroyedThisMatch,
         int crystalsFoundThisMatch,
         int monstersDestroyedThisMatch)
@@ -382,6 +431,7 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
         Energy = Mathf.Max(0, energy);
         Crystals = Mathf.Max(0, crystals);
         Water = Mathf.Max(0, water);
+        EarthDebris = Mathf.Max(0, earthDebris);
         CubesDestroyedThisMatch = Mathf.Max(0, cubesDestroyedThisMatch);
         CrystalsFoundThisMatch = Mathf.Max(0, crystalsFoundThisMatch);
         MonstersDestroyedThisMatch = Mathf.Max(0, monstersDestroyedThisMatch);

@@ -75,6 +75,11 @@ public sealed class VoxelInteractor : MonoBehaviourPun
 
         SetTarget(hitVoxel, voxelPosition, highlightPosition, world);
 
+        if (Input.GetMouseButtonDown(1) && !IsPointerOverUi())
+        {
+            world.RequestFireEarthDebris(ray.origin, ray.direction);
+        }
+
         if (!hasTarget || !Input.GetMouseButtonDown(0) || IsPointerOverUi())
         {
             return;

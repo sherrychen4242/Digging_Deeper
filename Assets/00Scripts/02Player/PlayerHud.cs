@@ -9,12 +9,14 @@ public sealed class PlayerHud : MonoBehaviour
     [SerializeField] private TMP_Text energyText;
     [SerializeField, FormerlySerializedAs("diamondsText")] private TMP_Text crystalsText;
     [SerializeField, FormerlySerializedAs("potionsText")] private TMP_Text waterText;
+    [SerializeField] private TMP_Text earthDebrisText;
 
     private PlayerStats playerStats;
 
     private void Awake()
     {
         CreateWaterTextWhenNeeded();
+        CreateEarthDebrisTextWhenNeeded();
     }
 
     private void Update()
@@ -81,6 +83,11 @@ public sealed class PlayerHud : MonoBehaviour
         {
             waterText.text = $"Water: {stats.Water}";
         }
+
+        if (earthDebrisText != null)
+        {
+            earthDebrisText.text = $"Earth Debris: {stats.EarthDebris}";
+        }
     }
 
     private void SetHudVisible(bool isVisible)
@@ -99,6 +106,7 @@ public sealed class PlayerHud : MonoBehaviour
         SetTextVisible(energyText, isVisible);
         SetTextVisible(crystalsText, isVisible);
         SetTextVisible(waterText, isVisible);
+        SetTextVisible(earthDebrisText, isVisible);
     }
 
     private void CreateWaterTextWhenNeeded()
@@ -126,6 +134,33 @@ public sealed class PlayerHud : MonoBehaviour
         waterRectTransform.anchoredPosition =
             crystalsRectTransform.anchoredPosition + (Vector2.down * verticalOffset);
         waterText.raycastTarget = false;
+    }
+
+    private void CreateEarthDebrisTextWhenNeeded()
+    {
+        if (earthDebrisText != null || waterText == null || waterText.transform.parent == null)
+        {
+            return;
+        }
+
+        GameObject earthDebrisTextObject = Instantiate(
+            waterText.gameObject,
+            waterText.transform.parent);
+        earthDebrisTextObject.name = "EarthDebrisText";
+        earthDebrisText = earthDebrisTextObject.GetComponent<TMP_Text>();
+
+        if (earthDebrisText == null)
+        {
+            Destroy(earthDebrisTextObject);
+            return;
+        }
+
+        RectTransform waterRectTransform = waterText.rectTransform;
+        RectTransform earthDebrisRectTransform = earthDebrisText.rectTransform;
+        float verticalOffset = Mathf.Max(40f, waterRectTransform.rect.height + 8f);
+        earthDebrisRectTransform.anchoredPosition =
+            waterRectTransform.anchoredPosition + (Vector2.down * verticalOffset);
+        earthDebrisText.raycastTarget = false;
     }
 
     private static void SetTextVisible(TMP_Text text, bool isVisible)

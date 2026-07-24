@@ -1121,8 +1121,9 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::MatchSummaryOverlay
   summaryPanel: {fileID: 1614641723}
+  returnToLobbyButton: {fileID: 0}
   winnerText: {fileID: 93228622}
-  diamondsFoundRankingText: {fileID: 736098192}
+  crystalsFoundRankingText: {fileID: 736098192}
   cubesDestroyedRankingText: {fileID: 62979039}
   monstersDestroyedRankingText: {fileID: 397111849}
 --- !u!1 &331569445
@@ -1802,6 +1803,7 @@ RectTransform:
   - {fileID: 703611127}
   - {fileID: 1493028662}
   - {fileID: 268129324}
+  - {fileID: 667707174}
   m_Father: {fileID: 765997750}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 0}
@@ -1881,24 +1883,39 @@ MonoBehaviour:
   worldOrigin: {x: -10, y: -21, z: -10}
   earthCubePrefab: {fileID: 1018983067441114, guid: 8f1516f12ec66484ca62b9f41e10c35b, type: 3}
   monsterPrefab: {fileID: 0}
-  potionPrefab: {fileID: 9107589711896987939, guid: 3d2b5a0866e844cf589e1a7ccfdfd82a, type: 3}
-  diamondPrefab: {fileID: 2154972310632589500, guid: 2acc8f2c794674207b11b221a1bb256e, type: 3}
+  enemyPrefabs:
+  - {fileID: 2523460255255297974, guid: 47798f58def42354f87e7546cc445ba7, type: 3}
+  - {fileID: 7978624207812556279, guid: 7a1e02b4e3e3cde4da6a58f6c596f9b7, type: 3}
+  - {fileID: 8187015543198388644, guid: 6b12735268a70114186cb0ea66d06763, type: 3}
+  - {fileID: 7122654101855521591, guid: 91d4749f098c66442b36767a17342765, type: 3}
+  waterPrefab: {fileID: 9107589711896987939, guid: 3d2b5a0866e844cf589e1a7ccfdfd82a, type: 3}
+  crystalPrefab: {fileID: 2154972310632589500, guid: 2acc8f2c794674207b11b221a1bb256e, type: 3}
   magicOrbPrefab: {fileID: 3663361375122975246, guid: 6b706378824934317bb68c980a70cab1, type: 3}
+  earthDebrisPrefab: {fileID: 936608907743275910, guid: 8b437f72766ed46a3bbca1730d6db09e, type: 3}
   earthDestroyParticleEffectPrefab: {fileID: 0}
   earthDestroyEffectFallbackLifetime: 4
   monsterChancePercent: 2
-  potionChancePercent: 3
-  diamondChancePercent: 10
+  waterChancePercent: 3
+  crystalChancePercent: 10
   maximumDestroyDistance: 5
   pickupDistance: 2
   pickupMagnetDistance: 3
   pickupMagnetMoveSpeed: 2
   spawnHeightAboveGround: 2.5
+  earthDebrisPerDestroyedVoxel: 10
+  earthDebrisCostPerShot: 5
+  earthDebrisDamage: 20
+  earthDebrisShotCooldown: 0.35
+  earthDebrisProjectileSpeed: 20
+  earthDebrisProjectileLifetime: 3
+  maximumEarthDebrisShotOriginDistance: 3
+  enemyNavMeshAgentTypeId: 0
+  navMeshRebuildDelay: 0.2
+  navMeshSampleDistance: 4
   monsterMoveSpeed: 2
   monsterAttackDistance: 1.25
   monsterAttackInterval: 1
   monsterDamage: 10
-  matchSummaryDuration: 10
   enableResetSavedProgressShortcut: 1
   enableMagicOrbAtOriginShortcut: 1
 --- !u!4 &457895110
@@ -2802,6 +2819,143 @@ CanvasRenderer:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 648974387}
+  m_CullTransparentMesh: 1
+--- !u!1 &667707173
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 667707174}
+  - component: {fileID: 667707176}
+  - component: {fileID: 667707175}
+  m_Layer: 5
+  m_Name: DebrisText
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!224 &667707174
+RectTransform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 667707173}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 454738565}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+  m_AnchorMin: {x: 0, y: 1}
+  m_AnchorMax: {x: 0, y: 1}
+  m_AnchoredPosition: {x: 40, y: -280}
+  m_SizeDelta: {x: 200, y: 50}
+  m_Pivot: {x: 0, y: 1}
+--- !u!114 &667707175
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 667707173}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f4688fdb7df04437aeb418b961361dc5, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Unity.TextMeshPro::TMPro.TextMeshProUGUI
+  m_Material: {fileID: 0}
+  m_Color: {r: 1, g: 1, b: 1, a: 1}
+  m_RaycastTarget: 1
+  m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
+  m_Maskable: 1
+  m_OnCullStateChanged:
+    m_PersistentCalls:
+      m_Calls: []
+  m_text: 'Debris: 0'
+  m_isRightToLeft: 0
+  m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
+  m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
+  m_fontSharedMaterials: []
+  m_fontMaterial: {fileID: 0}
+  m_fontMaterials: []
+  m_fontColor32:
+    serializedVersion: 2
+    rgba: 4294922496
+  m_fontColor: {r: 0, g: 0.31783986, b: 1, a: 1}
+  m_enableVertexGradient: 0
+  m_colorMode: 3
+  m_fontColorGradient:
+    topLeft: {r: 1, g: 1, b: 1, a: 1}
+    topRight: {r: 1, g: 1, b: 1, a: 1}
+    bottomLeft: {r: 1, g: 1, b: 1, a: 1}
+    bottomRight: {r: 1, g: 1, b: 1, a: 1}
+  m_fontColorGradientPreset: {fileID: 0}
+  m_spriteAsset: {fileID: 0}
+  m_tintAllSprites: 0
+  m_StyleSheet: {fileID: 0}
+  m_TextStyleHashCode: -1183493901
+  m_overrideHtmlColors: 0
+  m_faceColor:
+    serializedVersion: 2
+    rgba: 4294967295
+  m_fontSize: 50
+  m_fontSizeBase: 50
+  m_fontWeight: 400
+  m_enableAutoSizing: 0
+  m_fontSizeMin: 18
+  m_fontSizeMax: 72
+  m_fontStyle: 1
+  m_HorizontalAlignment: 1
+  m_VerticalAlignment: 512
+  m_textAlignment: 65535
+  m_characterSpacing: 0
+  m_characterHorizontalScale: 1
+  m_wordSpacing: 0
+  m_lineSpacing: 0
+  m_lineSpacingMax: 0
+  m_paragraphSpacing: 0
+  m_charWidthMaxAdj: 0
+  m_TextWrappingMode: 0
+  m_wordWrappingRatios: 0.4
+  m_overflowMode: 0
+  m_linkedTextComponent: {fileID: 0}
+  parentLinkedComponent: {fileID: 0}
+  m_enableKerning: 0
+  m_ActiveFontFeatures: 6e72656b
+  m_enableExtraPadding: 0
+  checkPaddingRequired: 0
+  m_isRichText: 1
+  m_EmojiFallbackSupport: 1
+  m_parseCtrlCharacters: 1
+  m_isOrthographic: 1
+  m_isCullingEnabled: 0
+  m_horizontalMapping: 0
+  m_verticalMapping: 0
+  m_uvLineOffset: 0
+  m_geometrySortingOrder: 0
+  m_IsTextObjectScaleStatic: 0
+  m_VertexBufferAutoSizeReduction: 0
+  m_useMaxVisibleDescender: 1
+  m_pageToDisplay: 1
+  m_margin: {x: 0, y: 0, z: 0, w: 0}
+  m_isUsingLegacyAnimationComponent: 0
+  m_isVolumetricText: 0
+  m_hasFontAssetChanged: 0
+  m_baseMaterial: {fileID: 0}
+  m_maskOffset: {x: 0, y: 0, z: 0, w: 0}
+--- !u!222 &667707176
+CanvasRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 667707173}
   m_CullTransparentMesh: 1
 --- !u!1 &670087998
 GameObject:
@@ -3820,8 +3974,9 @@ MonoBehaviour:
   hudRoot: {fileID: 0}
   healthText: {fileID: 928486455}
   energyText: {fileID: 703611128}
-  diamondsText: {fileID: 1493028663}
-  potionsText: {fileID: 268129325}
+  crystalsText: {fileID: 1493028663}
+  waterText: {fileID: 268129325}
+  earthDebrisText: {fileID: 667707175}
 --- !u!114 &765997752
 MonoBehaviour:
   m_ObjectHideFlags: 0
