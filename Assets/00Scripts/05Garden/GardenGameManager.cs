@@ -69,6 +69,10 @@ public sealed class GardenGameManager : MonoBehaviour
     private readonly List<GameObject> generatedUiObjects = new List<GameObject>();
     private readonly Dictionary<string, Material> fallbackPlantMaterials =
         new Dictionary<string, Material>();
+    private readonly Dictionary<string, Button> seedButtonsByCropId =
+        new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<Button, Outline> selectionButtonOutlines =
+        new Dictionary<Button, Outline>();
     private readonly RaycastHit[] plotRaycastHits = new RaycastHit[16];
 
     private GardenPlotCell[,] plotCells;
@@ -90,6 +94,10 @@ public sealed class GardenGameManager : MonoBehaviour
     private int currentExpansionLevel;
     private GardenLocalPlayerController gardenPlayerController;
     private GardenPlotCell hoveredPlotCell;
+
+    private static readonly Color SelectedButtonOutlineColor =
+        new Color(0.10f, 0.86f, 0.96f, 1f);
+    private static readonly Vector2 SelectedButtonOutlineDistance = new Vector2(3f, -3f);
 
     public IReadOnlyList<GardenCropDefinition> Crops =>
         GardenCropCatalogResolver.GetCrops(cropCatalog);
@@ -176,6 +184,7 @@ public sealed class GardenGameManager : MonoBehaviour
     {
         interactionMode = GardenInteractionMode.Plow;
         selectedCropId = null;
+        RefreshSelectionHighlights();
         SetStatus("Plow selected. Click an earth cube to prepare it for planting.");
     }
 
@@ -183,6 +192,7 @@ public sealed class GardenGameManager : MonoBehaviour
     {
         interactionMode = GardenInteractionMode.Water;
         selectedCropId = null;
+        RefreshSelectionHighlights();
         SetStatus("Water selected. Click a planted crop to spend one water and fill its water bar.");
     }
 
@@ -190,6 +200,7 @@ public sealed class GardenGameManager : MonoBehaviour
     {
         interactionMode = GardenInteractionMode.Harvest;
         selectedCropId = null;
+        RefreshSelectionHighlights();
         SetStatus("Harvest selected. Click a fully grown crop to collect it.");
     }
 
@@ -211,6 +222,7 @@ public sealed class GardenGameManager : MonoBehaviour
 
         interactionMode = GardenInteractionMode.Plant;
         selectedCropId = crop.CropId;
+        RefreshSelectionHighlights();
         SetStatus($"{crop.DisplayName} selected. Click a plowed, empty plot to plant it.");
     }
 
@@ -1050,11 +1062,19 @@ public sealed class GardenGameManager : MonoBehaviour
         {
             if (generatedObject != null)
             {
+                Button generatedButton = generatedObject.GetComponent<Button>();
+
+                if (generatedButton != null)
+                {
+                    selectionButtonOutlines.Remove(generatedButton);
+                }
+
                 Destroy(generatedObject);
             }
         }
 
         generatedUiObjects.Clear();
+        seedButtonsByCropId.Clear();
 
         int index = 0;
 
@@ -1093,8 +1113,11 @@ public sealed class GardenGameManager : MonoBehaviour
             string cropId = crop.CropId;
             button.onClick.AddListener(() => SelectSeed(cropId));
             button.interactable = seedCount > 0;
+            seedButtonsByCropId[cropId] = button;
             index++;
         }
+
+        RefreshSelectionHighlights();
     }
 
     private Button CreateDynamicButton(
@@ -1176,6 +1199,62 @@ public sealed class GardenGameManager : MonoBehaviour
                     : $"Expand to {Mathf.Min(maximumGardenSize, currentGardenSize + expansionSizeStep)} x {Mathf.Min(maximumGardenSize, currentGardenSize + expansionSizeStep)} ({GetNextExpansionCrystalCost()} Crystals)";
             }
         }
+    }
+
+    private void RefreshSelectionHighlights()
+    {
+        SetButtonSelectionHighlight(
+            plowButton,
+            interactionMode == GardenInteractionMode.Plow);
+        SetButtonSelectionHighlight(
+            waterButton,
+            interactionMode == GardenInteractionMode.Water);
+        SetButtonSelectionHighlight(
+            harvestButton,
+            interactionMode == GardenInteractionMode.Harvest);
+
+        foreach (KeyValuePair<string, Button> seedButtonPair in seedButtonsByCropId)
+        {
+            bool isSelectedSeed = interactionMode == GardenInteractionMode.Plant &&
+                string.Equals(seedButtonPair.Key, selectedCropId, StringComparison.OrdinalIgnoreCase);
+            SetButtonSelectionHighlight(seedButtonPair.Value, isSelectedSeed);
+        }
+    }
+
+    private void SetButtonSelectionHighlight(Button button, bool isSelected)
+    {
+        if (button == null)
+        {
+            return;
+        }
+
+        if (!selectionButtonOutlines.TryGetValue(button, out Outline outline) || outline == null)
+        {
+            Graphic targetGraphic = button.targetGraphic;
+
+            if (targetGraphic == null)
+            {
+                targetGraphic = button.GetComponent<Graphic>();
+            }
+
+            if (targetGraphic == null)
+            {
+                targetGraphic = button.GetComponentInChildren<Graphic>(true);
+            }
+
+            if (targetGraphic == null)
+            {
+                return;
+            }
+
+            outline = targetGraphic.gameObject.AddComponent<Outline>();
+            outline.effectColor = SelectedButtonOutlineColor;
+            outline.effectDistance = SelectedButtonOutlineDistance;
+            outline.useGraphicAlpha = false;
+            selectionButtonOutlines[button] = outline;
+        }
+
+        outline.enabled = isSelected;
     }
 
     private void RefreshSelectedPlotStatus()
@@ -1421,6 +1500,7 @@ public sealed class GardenPlotCell : MonoBehaviour
     public GameObject GroundVisual { get; private set; }
     public bool IsPlowedVisual { get; private set; }
 
+    private float groundSurfaceHeight;
     private string plantedCropId;
     private GameObject plantVisual;
     private GameObject waterBarVisual;
@@ -1446,6 +1526,8 @@ public sealed class GardenPlotCell : MonoBehaviour
 
         GroundVisual = visual;
         IsPlowedVisual = isPlowed;
+    groundSurfaceHeight = GetGroundSurfaceHeight(visual);
+    UpdateHighlightSurfaceHeight();
     }
 
     public bool HasPlantVisualFor(string cropId)
@@ -1601,20 +1683,72 @@ public sealed class GardenPlotCell : MonoBehaviour
     {
         GameObject root = new GameObject(objectName);
         root.transform.SetParent(transform, false);
+        root.transform.localPosition = Vector3.up * groundSurfaceHeight;
         float size = Mathf.Max(0.1f, cellSize);
         float thickness = Mathf.Clamp(size * 0.06f, 0.025f, 0.08f);
         float edgeOffset = size * 0.5f - thickness * 0.5f;
+        float heightOffset = thickness * 0.5f + 0.01f;
 
-        CreateHighlightEdge(root.transform, new Vector3(0f, 0.025f, edgeOffset),
+        CreateHighlightEdge(root.transform, new Vector3(0f, heightOffset, edgeOffset),
             new Vector3(size, 0.05f, thickness), material);
-        CreateHighlightEdge(root.transform, new Vector3(0f, 0.025f, -edgeOffset),
+        CreateHighlightEdge(root.transform, new Vector3(0f, heightOffset, -edgeOffset),
             new Vector3(size, 0.05f, thickness), material);
-        CreateHighlightEdge(root.transform, new Vector3(edgeOffset, 0.025f, 0f),
+        CreateHighlightEdge(root.transform, new Vector3(edgeOffset, heightOffset, 0f),
             new Vector3(thickness, 0.05f, size), material);
-        CreateHighlightEdge(root.transform, new Vector3(-edgeOffset, 0.025f, 0f),
+        CreateHighlightEdge(root.transform, new Vector3(-edgeOffset, heightOffset, 0f),
             new Vector3(thickness, 0.05f, size), material);
         root.SetActive(false);
         return root;
+    }
+
+    private float GetGroundSurfaceHeight(GameObject visual)
+    {
+        if (visual == null)
+        {
+            return 0f;
+        }
+
+        float highestWorldY = float.NegativeInfinity;
+        Renderer[] renderers = visual.GetComponentsInChildren<Renderer>(true);
+
+        foreach (Renderer renderer in renderers)
+        {
+            highestWorldY = Mathf.Max(highestWorldY, renderer.bounds.max.y);
+        }
+
+        if (float.IsNegativeInfinity(highestWorldY))
+        {
+            Collider[] colliders = visual.GetComponentsInChildren<Collider>(true);
+
+            foreach (Collider collider in colliders)
+            {
+                highestWorldY = Mathf.Max(highestWorldY, collider.bounds.max.y);
+            }
+        }
+
+        if (float.IsNegativeInfinity(highestWorldY))
+        {
+            return 0f;
+        }
+
+        Vector3 surfacePoint = transform.position +
+            Vector3.up * (highestWorldY - transform.position.y);
+        return Mathf.Max(0f, transform.InverseTransformPoint(surfacePoint).y);
+    }
+
+    private void UpdateHighlightSurfaceHeight()
+    {
+        Vector3 highlightPosition = Vector3.up * groundSurfaceHeight;
+
+        if (hoverHighlightVisual != null)
+        {
+            hoverHighlightVisual.transform.localPosition = highlightPosition;
+        }
+
+        if (focusedHighlightVisual != null)
+        {
+            focusedHighlightVisual.transform.localPosition = highlightPosition;
+        }
     }
 
     private static void CreateHighlightEdge(

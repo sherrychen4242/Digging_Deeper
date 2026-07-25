@@ -22,7 +22,7 @@ The manager records the unlocked size and expansion level with the same Garden s
 
 Without a prefab, the manager creates a blue capsule with a `CharacterController` and the local-player controller. The Garden camera stays at the player's eye height for a first-person view. Use WASD or the configured Horizontal and Vertical axes to move, and hold the right mouse button to look around. Movement is clamped to unlocked land, and plot actions only work within the configured interaction distance.
 
-Hovering a plot draws a gold border. Clicking a reachable plot gives it a cyan focus border. Crop labels face the player camera and show `Needs Water`, a live countdown, or `Ready`; plant visuals scale from `Minimum Plant Scale` to full size as their growth timers progress.
+Hovering a plot draws a gold border, and clicking a reachable plot gives it a cyan focus border. These borders are placed above the assigned ground prefab's visible surface. The active Plow, Water, or Harvest action and the currently selected seed button also receive a cyan outline. Crop labels face the player camera and show `Needs Water`, a live countdown, or `Ready`; plant visuals scale from `Minimum Plant Scale` to full size as their growth timers progress.
 
 ## 3. Configure Crop Data
 
