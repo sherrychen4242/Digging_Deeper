@@ -4153,7 +4153,7 @@ MonoBehaviour:
   startGameButton: {fileID: 1826389872}
   statisticsOverlay: {fileID: 1089804736}
   gardenSceneName: Garden
-  gardenCropCatalog: {fileID: 0}
+  gardenCropCatalog: {fileID: 11400000, guid: 076754b4cefda4d12bb1e3826f24e2d6, type: 2}
   gardenButton: {fileID: 0}
   cropLoadoutButtonContainer: {fileID: 0}
   cropLoadoutButtonPrefab: {fileID: 0}

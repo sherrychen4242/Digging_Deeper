@@ -15,11 +15,12 @@ The manager records the unlocked size and expansion level with the same Garden s
 
 ## 2. Configure The Local Garden Player
 
-1. Optionally assign a `Garden Player Prefab` with a `GardenLocalPlayerController` and `CharacterController` on its root.
+1. Create or select a `Garden Player Prefab`, then add `GardenLocalPlayerController` and `CharacterController` to its root. The controller is available from the Add Component menu under `Garden Local Player Controller`.
 2. Optionally assign a `Garden Player Spawn Point` Transform.
-3. Tune `Garden Player Move Speed`, `Garden Interaction Distance`, `Garden Camera Offset`, and `Garden Player Boundary Padding` on the manager.
+3. Assign the prefab to `Garden Player Prefab` on `Garden Manager`, then tune `Garden Player Move Speed`, `Garden Interaction Distance`, and `Garden Player Boundary Padding` there.
+4. Set `Eye Height` on `GardenLocalPlayerController` to the character's eye level; `1.6` is the default for the fallback capsule. `Look Sensitivity`, `Maximum Look Angle`, and `Initial Look Pitch` control the first-person view.
 
-Without a prefab, the manager creates a blue capsule with a `CharacterController`. Use WASD or the configured Horizontal and Vertical axes to move. The Garden camera follows the local player, movement is clamped to unlocked land, and plot actions only work within the configured interaction distance.
+Without a prefab, the manager creates a blue capsule with a `CharacterController` and the local-player controller. The Garden camera stays at the player's eye height for a first-person view. Use WASD or the configured Horizontal and Vertical axes to move, and hold the right mouse button to look around. Movement is clamped to unlocked land, and plot actions only work within the configured interaction distance.
 
 Hovering a plot draws a gold border. Clicking a reachable plot gives it a cyan focus border. Crop labels face the player camera and show `Needs Water`, a live countdown, or `Ready`; plant visuals scale from `Minimum Plant Scale` to full size as their growth timers progress.
 
