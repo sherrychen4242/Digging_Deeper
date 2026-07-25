@@ -31,6 +31,7 @@ public sealed class GardenGameManager : MonoBehaviour
     [Header("Crops")]
     [SerializeField] private GardenCropCatalog cropCatalog;
     [SerializeField] private GameObject waterBarPrefab;
+    [SerializeField] private GameObject cropStatusLabelPrefab;
     [SerializeField, Range(0.05f, 1f)] private float minimumPlantScale = 0.35f;
     [SerializeField, Min(0.1f)] private float cropStatusLabelHeight = 1.8f;
 
@@ -855,7 +856,7 @@ public sealed class GardenGameManager : MonoBehaviour
         }
 
         GameObject waterBar = CreateWaterBarVisual(cell.transform, out Slider waterSlider, out Transform waterFill);
-        GameObject statusLabel = CreateCropStatusLabel(cell.transform, out TextMeshPro statusText);
+        GameObject statusLabel = CreateCropStatusLabel(cell.transform, out TMP_Text statusText);
         cell.SetPlantVisual(
             crop.CropId,
             plantVisual,
@@ -866,8 +867,25 @@ public sealed class GardenGameManager : MonoBehaviour
             statusText);
     }
 
-    private GameObject CreateCropStatusLabel(Transform parent, out TextMeshPro statusText)
+    private GameObject CreateCropStatusLabel(Transform parent, out TMP_Text statusText)
     {
+        if (cropStatusLabelPrefab != null)
+        {
+            GameObject prefabStatusObject = Instantiate(cropStatusLabelPrefab, parent);
+            prefabStatusObject.name = "Crop Status Label";
+            prefabStatusObject.transform.localPosition = Vector3.up * cropStatusLabelHeight;
+            prefabStatusObject.transform.localRotation = Quaternion.identity;
+            statusText = prefabStatusObject.GetComponentInChildren<TMP_Text>(true);
+
+            if (statusText != null)
+            {
+                statusText.raycastTarget = false;
+                return prefabStatusObject;
+            }
+
+            Destroy(prefabStatusObject);
+        }
+
         GameObject statusObject = new GameObject("Crop Status Label");
         statusObject.transform.SetParent(parent, false);
         statusObject.transform.localPosition = Vector3.up * cropStatusLabelHeight;
@@ -1507,7 +1525,8 @@ public sealed class GardenPlotCell : MonoBehaviour
     private Slider waterSlider;
     private Transform fallbackWaterFill;
     private GameObject cropStatusVisual;
-    private TextMeshPro cropStatusText;
+    private TMP_Text cropStatusText;
+    private Camera billboardCamera;
     private Vector3 plantBaseScale;
     private GameObject hoverHighlightVisual;
     private GameObject focusedHighlightVisual;
@@ -1526,8 +1545,8 @@ public sealed class GardenPlotCell : MonoBehaviour
 
         GroundVisual = visual;
         IsPlowedVisual = isPlowed;
-    groundSurfaceHeight = GetGroundSurfaceHeight(visual);
-    UpdateHighlightSurfaceHeight();
+        groundSurfaceHeight = GetGroundSurfaceHeight(visual);
+        UpdateHighlightSurfaceHeight();
     }
 
     public bool HasPlantVisualFor(string cropId)
@@ -1542,7 +1561,7 @@ public sealed class GardenPlotCell : MonoBehaviour
         Slider newWaterSlider,
         Transform newFallbackWaterFill,
         GameObject newCropStatusVisual,
-        TextMeshPro newCropStatusText)
+        TMP_Text newCropStatusText)
     {
         ClearPlantVisual();
         plantedCropId = cropId;
@@ -1594,25 +1613,43 @@ public sealed class GardenPlotCell : MonoBehaviour
 
     public void SetCropStatus(string status, Camera camera, float labelHeight)
     {
-        if (cropStatusVisual == null || cropStatusText == null)
+        billboardCamera = camera;
+
+        if (cropStatusVisual != null)
+        {
+            cropStatusVisual.transform.localPosition = Vector3.up * Mathf.Max(0.1f, labelHeight);
+        }
+
+        if (cropStatusText != null)
+        {
+            cropStatusText.text = status;
+        }
+
+        UpdateBillboardRotation();
+    }
+
+    private void LateUpdate()
+    {
+        UpdateBillboardRotation();
+    }
+
+    private void UpdateBillboardRotation()
+    {
+        if (billboardCamera == null)
         {
             return;
         }
 
-        cropStatusVisual.transform.localPosition = Vector3.up * Mathf.Max(0.1f, labelHeight);
-        cropStatusText.text = status;
+        Quaternion billboardRotation = billboardCamera.transform.rotation;
 
-        if (camera == null)
+        if (cropStatusVisual != null)
         {
-            return;
+            cropStatusVisual.transform.rotation = billboardRotation;
         }
 
-        Vector3 directionToCamera =
-            camera.transform.position - cropStatusVisual.transform.position;
-
-        if (directionToCamera.sqrMagnitude > Mathf.Epsilon)
+        if (waterBarVisual != null)
         {
-            cropStatusVisual.transform.rotation = Quaternion.LookRotation(directionToCamera, Vector3.up);
+            waterBarVisual.transform.rotation = billboardRotation;
         }
     }
 
@@ -1676,6 +1713,7 @@ public sealed class GardenPlotCell : MonoBehaviour
         fallbackWaterFill = null;
         cropStatusVisual = null;
         cropStatusText = null;
+        billboardCamera = null;
         plantBaseScale = Vector3.one;
     }
 

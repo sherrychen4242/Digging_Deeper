@@ -2083,6 +2083,7 @@ MonoBehaviour:
   plowedGroundCubePrefab: {fileID: 1625891878042606, guid: f8c48c3a5cdd84940a6990fb29e68dc4, type: 3}
   cropCatalog: {fileID: 11400000, guid: 076754b4cefda4d12bb1e3826f24e2d6, type: 2}
   waterBarPrefab: {fileID: 8521511821671397501, guid: 8178ecf80ba254db480a34431f33e670, type: 3}
+  cropStatusLabelPrefab: {fileID: 1666778899125091741, guid: 1658882af4a974c53917b7c51fa95915, type: 3}
   minimumPlantScale: 0.35
   cropStatusLabelHeight: 1.8
   waterLossPercentPerRealDay: 10

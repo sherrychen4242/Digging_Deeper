@@ -9,7 +9,7 @@
 3. Set `Starting Garden Size` to `10` and `Maximum Garden Size` to `20`.
 4. Set `Expansion Size Step` to `2`, `First Expansion Crystal Cost` to `50`, and `Expansion Cost Multiplier` to `1.5` for the default five upgrades: 10, 12, 14, 16, 18, and 20.
 5. Assign `Earth Cube Prefab` and `Plowed Ground Cube Prefab` when custom ground is available. Each should be one cell wide and have a collider.
-6. Optionally assign `Water Bar Prefab`, `Garden Camera`, and `Garden Light`. A water-bar prefab may contain a world-space `Slider`; its value is updated automatically.
+6. Optionally assign `Water Bar Prefab`, `Crop Status Label Prefab`, `Garden Camera`, and `Garden Light`. A water-bar prefab may contain a world-space `Slider`; its value is updated automatically. A crop-status prefab must contain a world-space `TMP_Text` component. Both crop UI prefabs face the player camera automatically.
 
 The manager records the unlocked size and expansion level with the same Garden save as plots, seeds, and harvested crops. An upgrade spends local `Crystals`, increases the next price by the configured multiplier, rebuilds the visible grid, and preserves every saved plot.
 
