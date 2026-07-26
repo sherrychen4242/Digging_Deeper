@@ -302,9 +302,6 @@ public sealed class GardenGameManager : MonoBehaviour
             gardenCamera.fieldOfView = 52f;
         }
 
-        gardenCamera.transform.position = new Vector3(0f, 43f, -39f);
-        gardenCamera.transform.LookAt(Vector3.zero);
-
         if (gardenLight == null)
         {
             GameObject lightObject = new GameObject("Garden Directional Light");
@@ -550,6 +547,14 @@ public sealed class GardenGameManager : MonoBehaviour
         }
     }
 
+    private void PlayGardenPlayerDoingAnimation()
+    {
+        if (gardenPlayerController != null)
+        {
+            gardenPlayerController.PlayDoingAnimation();
+        }
+    }
+
     private void TryPlow(GardenPlotCell cell, GardenPlotSaveData state)
     {
         if (state.isPlowed)
@@ -561,6 +566,7 @@ public sealed class GardenGameManager : MonoBehaviour
         state.isPlowed = true;
         PersistPlotStates();
         RefreshCellVisual(cell);
+        PlayGardenPlayerDoingAnimation();
         SetStatus("Plot plowed. Select a seed to plant it.");
     }
 
@@ -593,6 +599,7 @@ public sealed class GardenGameManager : MonoBehaviour
         RefreshCellVisual(cell);
         RebuildDynamicUi();
         RefreshUi();
+        PlayGardenPlayerDoingAnimation();
         SetStatus($"{crop.DisplayName} planted. Water it with one water to start its timer.");
     }
 
@@ -620,6 +627,7 @@ public sealed class GardenGameManager : MonoBehaviour
         PersistPlotStates();
         RefreshCellVisual(cell);
         RefreshUi();
+        PlayGardenPlayerDoingAnimation();
         SetStatus("Water bar filled. The growth timer is now running.");
     }
 
@@ -647,6 +655,7 @@ public sealed class GardenGameManager : MonoBehaviour
         PersistPlotStates();
         RefreshCellVisual(cell);
         RefreshUi();
+        PlayGardenPlayerDoingAnimation();
         SetStatus($"Harvested {harvestAmount} {cropName}.");
     }
 

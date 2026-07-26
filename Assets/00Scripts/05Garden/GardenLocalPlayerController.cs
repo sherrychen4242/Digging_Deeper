@@ -6,12 +6,23 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
 {
     private const float Gravity = -20f;
     private const float GroundedVerticalVelocity = -2f;
+    private static readonly int IsMovingHash = Animator.StringToHash("IsMoving");
+    private static readonly int IsDoingHash = Animator.StringToHash("IsDoing");
 
-    [Header("First-Person View")]
-    [SerializeField, Min(0.1f)] private float eyeHeight = 1.6f;
+    [Header("Third-Person View")]
+    [SerializeField] private Transform cameraPositionTransform;
+    [SerializeField, Min(0.1f)] private float defaultCameraDistance = 6f;
     [SerializeField, Min(0.01f)] private float lookSensitivity = 2f;
     [SerializeField, Range(1f, 89f)] private float maximumLookAngle = 80f;
     [SerializeField, Range(-89f, 89f)] private float initialLookPitch = 25f;
+
+    [Header("Movement")]
+    [SerializeField, Min(1f)] private float turnSpeed = 540f;
+
+    [Header("Worm Animation")]
+    [SerializeField] private Animator wormAnimator;
+    [SerializeField] private string doingAnimationStateName = "Base Layer.Bite Attack";
+    [SerializeField, Min(0.01f)] private float doingAnimationDuration = 0.65f;
 
     private CharacterController characterController;
     private Camera playerCamera;
@@ -19,17 +30,36 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
     private Vector2 maximumPosition;
     private float movementSpeed = 4f;
     private float verticalVelocity;
-    private float lookPitch;
+    private float cameraDistance;
+    private float cameraPitch;
+    private float cameraYaw;
+    private float doingAnimationEndTime;
+    private int doingAnimationStateHash;
+    private bool isDoingAnimation;
+    private bool isPlayingDoingState;
 
     public float InteractionDistance { get; private set; } = 3f;
 
     private void Awake()
     {
         characterController = GetComponent<CharacterController>();
-        eyeHeight = Mathf.Max(0.1f, eyeHeight);
+        defaultCameraDistance = Mathf.Max(0.1f, defaultCameraDistance);
         lookSensitivity = Mathf.Max(0.01f, lookSensitivity);
         maximumLookAngle = Mathf.Clamp(maximumLookAngle, 1f, 89f);
-        lookPitch = Mathf.Clamp(initialLookPitch, -maximumLookAngle, maximumLookAngle);
+        initialLookPitch = Mathf.Clamp(initialLookPitch, -maximumLookAngle, maximumLookAngle);
+        turnSpeed = Mathf.Max(1f, turnSpeed);
+        doingAnimationDuration = Mathf.Max(0.01f, doingAnimationDuration);
+        doingAnimationStateHash = string.IsNullOrWhiteSpace(doingAnimationStateName)
+            ? 0
+            : Animator.StringToHash(doingAnimationStateName);
+
+        if (wormAnimator == null)
+        {
+            wormAnimator = GetComponentInChildren<Animator>(true);
+        }
+
+        SetAnimatorBool(IsMovingHash, false);
+        SetAnimatorBool(IsDoingHash, false);
     }
 
     public void Configure(
@@ -45,6 +75,7 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
         movementSpeed = Mathf.Max(0.1f, moveSpeed);
         InteractionDistance = Mathf.Max(0.1f, interactionDistance);
         ClampToGardenBounds();
+        InitializeCameraOrbit();
         UpdateCameraTransform();
     }
 
@@ -65,18 +96,46 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
         UpdateCameraTransform();
     }
 
-    private void Update()
+    public void PlayDoingAnimation()
     {
-        if (characterController == null)
+        if (wormAnimator == null)
         {
             return;
         }
 
-        UpdateLookRotation();
+        isDoingAnimation = true;
+        SetAnimatorBool(IsDoingHash, true);
+
+        isPlayingDoingState = doingAnimationStateHash != 0 &&
+            wormAnimator.HasState(0, doingAnimationStateHash);
+
+        if (isPlayingDoingState)
+        {
+            wormAnimator.Play(doingAnimationStateHash, 0, 0f);
+            return;
+        }
+
+        doingAnimationEndTime = Time.time + doingAnimationDuration;
+    }
+
+    private void Update()
+    {
+        UpdateDoingAnimation();
+
+        if (characterController == null)
+        {
+            SetAnimatorBool(IsMovingHash, false);
+            return;
+        }
+
+        UpdateCameraOrbit();
 
         float horizontalInput = Input.GetAxisRaw("Horizontal");
         float verticalInput = Input.GetAxisRaw("Vertical");
-        Vector3 cameraForward = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
+        Vector3 cameraForward = playerCamera != null
+            ? Quaternion.Euler(0f, cameraYaw, 0f) * Vector3.forward
+            : transform.forward;
+        cameraForward = Vector3.ProjectOnPlane(cameraForward, Vector3.up);
 
         if (cameraForward.sqrMagnitude <= Mathf.Epsilon)
         {
@@ -87,6 +146,17 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
         Vector3 cameraRight = Vector3.Cross(Vector3.up, cameraForward).normalized;
         Vector3 horizontalMovement = cameraRight * horizontalInput + cameraForward * verticalInput;
         horizontalMovement = Vector3.ClampMagnitude(horizontalMovement, 1f);
+        bool isMoving = horizontalMovement.sqrMagnitude > Mathf.Epsilon;
+        SetAnimatorBool(IsMovingHash, isMoving);
+
+        if (isMoving)
+        {
+            Quaternion targetRotation = Quaternion.LookRotation(horizontalMovement, Vector3.up);
+            transform.rotation = Quaternion.RotateTowards(
+                transform.rotation,
+                targetRotation,
+                turnSpeed * Time.deltaTime);
+        }
 
         if (characterController.isGrounded && verticalVelocity <= 0f)
         {
@@ -105,7 +175,7 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
         UpdateCameraTransform();
     }
 
-    private void UpdateLookRotation()
+    private void UpdateCameraOrbit()
     {
         if (!Input.GetMouseButton(1))
         {
@@ -114,8 +184,35 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
 
         float yaw = Input.GetAxis("Mouse X") * lookSensitivity;
         float pitch = Input.GetAxis("Mouse Y") * lookSensitivity;
-        transform.Rotate(Vector3.up, yaw, Space.World);
-        lookPitch = Mathf.Clamp(lookPitch - pitch, -maximumLookAngle, maximumLookAngle);
+        cameraYaw += yaw;
+        cameraPitch = Mathf.Clamp(cameraPitch - pitch, -maximumLookAngle, maximumLookAngle);
+    }
+
+    private void UpdateDoingAnimation()
+    {
+        if (!isDoingAnimation)
+        {
+            return;
+        }
+
+        if (isPlayingDoingState)
+        {
+            AnimatorStateInfo currentState = wormAnimator.GetCurrentAnimatorStateInfo(0);
+
+            if (currentState.fullPathHash != doingAnimationStateHash ||
+                currentState.normalizedTime < 1f)
+            {
+                return;
+            }
+        }
+        else if (Time.time < doingAnimationEndTime)
+        {
+            return;
+        }
+
+        isDoingAnimation = false;
+        isPlayingDoingState = false;
+        SetAnimatorBool(IsDoingHash, false);
     }
 
     private void ClampToGardenBounds()
@@ -151,13 +248,59 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
 
     private void UpdateCameraTransform()
     {
-        if (playerCamera == null)
+        if (playerCamera == null || cameraDistance <= Mathf.Epsilon)
         {
             return;
         }
 
-        Vector3 eyePosition = transform.position + Vector3.up * eyeHeight;
-        Quaternion eyeRotation = Quaternion.Euler(lookPitch, transform.eulerAngles.y, 0f);
-        playerCamera.transform.SetPositionAndRotation(eyePosition, eyeRotation);
+        Vector3 cameraOffset =
+            Quaternion.Euler(cameraPitch, cameraYaw, 0f) * Vector3.back * cameraDistance;
+        Vector3 cameraPosition = transform.position + cameraOffset;
+        Vector3 lookDirection = GetCameraLookTarget() - cameraPosition;
+
+        if (lookDirection.sqrMagnitude <= Mathf.Epsilon)
+        {
+            return;
+        }
+
+        playerCamera.transform.SetPositionAndRotation(
+            cameraPosition,
+            Quaternion.LookRotation(lookDirection, Vector3.up));
+    }
+
+    private void InitializeCameraOrbit()
+    {
+        Vector3 cameraOffset = cameraPositionTransform != null
+            ? cameraPositionTransform.position - transform.position
+            : Quaternion.Euler(initialLookPitch, transform.eulerAngles.y, 0f) *
+                Vector3.back * defaultCameraDistance;
+
+        if (cameraOffset.sqrMagnitude <= Mathf.Epsilon)
+        {
+            cameraOffset = Quaternion.Euler(initialLookPitch, transform.eulerAngles.y, 0f) *
+                Vector3.back * defaultCameraDistance;
+        }
+
+        cameraDistance = cameraOffset.magnitude;
+        cameraPitch = Mathf.Clamp(
+            Mathf.Asin(Mathf.Clamp(cameraOffset.y / cameraDistance, -1f, 1f)) * Mathf.Rad2Deg,
+            -maximumLookAngle,
+            maximumLookAngle);
+        cameraYaw = Mathf.Atan2(-cameraOffset.x, -cameraOffset.z) * Mathf.Rad2Deg;
+    }
+
+    private Vector3 GetCameraLookTarget()
+    {
+        return characterController != null
+            ? characterController.bounds.center
+            : transform.position;
+    }
+
+    private void SetAnimatorBool(int parameterHash, bool value)
+    {
+        if (wormAnimator != null)
+        {
+            wormAnimator.SetBool(parameterHash, value);
+        }
     }
 }

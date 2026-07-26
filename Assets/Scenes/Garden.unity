@@ -2094,7 +2094,7 @@ MonoBehaviour:
   gardenPlayerPrefab: {fileID: 40394397301143150, guid: 0ed8bf3e1fd43454e9f7eaf61accbb48, type: 3}
   gardenPlayerSpawnPoint: {fileID: 244402387}
   gardenPlayerMoveSpeed: 4
-  gardenInteractionDistance: 3
+  gardenInteractionDistance: 1
   gardenPlayerBoundaryPadding: 0.35
   plowButton: {fileID: 1781325747}
   waterButton: {fileID: 1364237914}
