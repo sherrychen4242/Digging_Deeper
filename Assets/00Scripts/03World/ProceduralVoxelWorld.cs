@@ -96,6 +96,8 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     [SerializeField, Min(0.1f)] private float earthDebrisProjectileLifetime = 3f;
     [SerializeField, Min(0.1f)] private float maximumEarthDebrisShotOriginDistance = 3f;
     [SerializeField, Min(0f)] private float earthDebrisWaterParticleEffectForwardOffset = 0.25f;
+    [SerializeField] private Vector3 earthDebrisWaterParticleEffectLocalRotationOffset;
+    [SerializeField] private GameObject earthDebrisTrailParticleEffectPrefab;
 
     [Header("Spider Surface Navigation")]
     [SerializeField, FormerlySerializedAs("navMeshRebuildDelay"), Min(0f)]
@@ -1317,6 +1319,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             position,
             direction,
             earthDebrisPrefab,
+            earthDebrisTrailParticleEffectPrefab,
             isAuthoritative);
         earthDebrisProjectiles.Add(projectileId, projectile);
     }
@@ -1427,6 +1430,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         if (earthDebrisProjectiles.Remove(projectileId, out EarthDebrisProjectile projectile) &&
             projectile != null)
         {
+            projectile.ReleaseTrailParticleEffect();
             Destroy(projectile.gameObject);
         }
     }
@@ -1739,7 +1743,11 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         Vector3 normalizedDirection = direction.sqrMagnitude > Mathf.Epsilon
             ? direction.normalized
             : Vector3.forward;
-        Quaternion rotation = Quaternion.FromToRotation(Vector3.up, normalizedDirection);
+        Vector3 referenceUp = Mathf.Abs(Vector3.Dot(normalizedDirection, Vector3.up)) > 0.99f
+            ? Vector3.forward
+            : Vector3.up;
+        Quaternion rotation = Quaternion.LookRotation(normalizedDirection, referenceUp) *
+            Quaternion.Euler(earthDebrisWaterParticleEffectLocalRotationOffset);
         Vector3 effectPosition = position + normalizedDirection *
             earthDebrisWaterParticleEffectForwardOffset;
         GameObject effect = Instantiate(
@@ -1747,6 +1755,23 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             effectPosition,
             rotation,
             transform);
+
+        Destroy(effect, CalculateEffectLifetime(effect));
+    }
+
+    public void ReleaseEarthDebrisTrailParticleEffect(GameObject effect)
+    {
+        if (effect == null)
+        {
+            return;
+        }
+
+        effect.transform.SetParent(transform, true);
+
+        foreach (ParticleSystem particleSystem in effect.GetComponentsInChildren<ParticleSystem>(true))
+        {
+            particleSystem.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+        }
 
         Destroy(effect, CalculateEffectLifetime(effect));
     }
@@ -1978,6 +2003,7 @@ public sealed class EarthDebrisProjectile : MonoBehaviour
     private Vector3 direction;
     private float remainingLifetime;
     private bool isAuthoritative;
+    private GameObject trailParticleEffect;
 
     public void Initialize(
         ProceduralVoxelWorld owningWorld,
@@ -1986,6 +2012,7 @@ public sealed class EarthDebrisProjectile : MonoBehaviour
         Vector3 position,
         Vector3 shotDirection,
         GameObject visualPrefab,
+        GameObject trailParticleEffectPrefab,
         bool authoritative)
     {
         world = owningWorld;
@@ -2016,6 +2043,49 @@ public sealed class EarthDebrisProjectile : MonoBehaviour
             visual.transform.localScale = Vector3.one * FallbackVisualScale;
             Destroy(visual.GetComponent<Collider>());
             visual.GetComponent<Renderer>().material.color = new Color(0.45f, 0.26f, 0.1f);
+        }
+
+        if (trailParticleEffectPrefab != null)
+        {
+            trailParticleEffect = Instantiate(trailParticleEffectPrefab, transform);
+            trailParticleEffect.transform.localPosition = Vector3.zero;
+            trailParticleEffect.transform.localRotation = Quaternion.identity;
+
+            foreach (ParticleSystem particleSystem in
+                trailParticleEffect.GetComponentsInChildren<ParticleSystem>(true))
+            {
+                ParticleSystem.MainModule main = particleSystem.main;
+                main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+                ParticleSystem.CollisionModule collision = particleSystem.collision;
+
+                if (collision.enabled)
+                {
+                    collision.type = ParticleSystemCollisionType.World;
+                }
+
+                particleSystem.Play(true);
+            }
+        }
+    }
+
+    public void ReleaseTrailParticleEffect()
+    {
+        if (trailParticleEffect == null)
+        {
+            return;
+        }
+
+        GameObject effect = trailParticleEffect;
+        trailParticleEffect = null;
+
+        if (world != null)
+        {
+            world.ReleaseEarthDebrisTrailParticleEffect(effect);
+        }
+        else
+        {
+            Destroy(effect);
         }
     }
 
@@ -2060,6 +2130,7 @@ public sealed class EarthDebrisProjectile : MonoBehaviour
         }
         else
         {
+            ReleaseTrailParticleEffect();
             Destroy(gameObject);
         }
     }
