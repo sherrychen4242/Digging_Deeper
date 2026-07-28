@@ -26,7 +26,7 @@ RenderSettings:
   m_AmbientIntensity: 1
   m_AmbientMode: 0
   m_SubtractiveShadowColor: {r: 0.42, g: 0.478, b: 0.627, a: 1}
-  m_SkyboxMaterial: {fileID: 10304, guid: 0000000000000000f000000000000000, type: 0}
+  m_SkyboxMaterial: {fileID: 2100000, guid: c13db1c156cb744d8a302a1aa1e282eb, type: 2}
   m_HaloStrength: 0.5
   m_FlareStrength: 1
   m_FlareFadeSpeed: 3
@@ -1909,9 +1909,7 @@ MonoBehaviour:
   earthDebrisProjectileSpeed: 20
   earthDebrisProjectileLifetime: 3
   maximumEarthDebrisShotOriginDistance: 3
-  enemyNavMeshAgentTypeId: 0
-  navMeshRebuildDelay: 0.2
-  navMeshSampleDistance: 4
+  surfaceGraphRebuildDelay: 0.2
   monsterMoveSpeed: 2
   monsterAttackDistance: 1.25
   monsterAttackInterval: 1
