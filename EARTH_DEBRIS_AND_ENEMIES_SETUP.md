@@ -161,6 +161,23 @@ The displayed value updates when debris is collected or spent.
 10. Fire enough additional projectiles to deplete the spider's health bar. Confirm that its health bar disappears, the `Death` animation plays, its body remains for two seconds, and then it is destroyed. Confirm that the successful shooter receives a monster-destroyed match statistic immediately.
 11. Collect the magic orb or otherwise finish the match. Start another session and verify that Earth Debris starts at 0.
 
+## 10. Configure The Main Player Worm Animator
+
+1. Open `Assets/Resources/NetworkPlayer.prefab`. The root keeps `NetworkPlayerController`, `PlayerStats`, and its `PhotonView`; `VoxelInteractor` is added automatically at runtime. Do not add a `PhotonAnimatorView` because the controller synchronizes its Animator flags through RPCs.
+2. Keep the animated worm as a child and assign `Worm_Controller` to its Animator. `NetworkPlayerController` finds that child Animator automatically, though its `Worm Animator` field can be assigned explicitly.
+3. Use these exact Bool parameters: `IsMoving`, `IsDigging`, `IsDead`, `IsAttacking`, and `IsHit`. Keep the Float parameters `DiggingAnimationSpeed`, `AttackingAnimationSpeed`, and `HitAnimationSpeed`; `NetworkPlayerController` sets them so one-shot clips fit their gameplay windows.
+4. Use the following ordered Override layers. The worm clips animate the full rig, so an active higher layer deliberately owns the visible pose while lower state machines continue evaluating without interrupting it:
+   - `Locomotion`: `Idle` is the default, with `Idle -> Move Forward In Place` when `IsMoving` is true and the reverse transition when it is false.
+   - `Action`: `Empty` is the default, with `Empty -> Bite Attack` on `IsDigging` and `Empty -> Projectile Attack` on `IsAttacking`. Each action returns to `Empty` when its Bool is false. Bind `DiggingAnimationSpeed` to Bite Attack's Speed Multiplier and `AttackingAnimationSpeed` to Projectile Attack's Speed Multiplier.
+   - `Hit Reaction`: `Empty` is the default, with `Empty -> Take Damage` on `IsHit`, then back to `Empty` when false. Bind `HitAnimationSpeed` to Take Damage's Speed Multiplier. It is above `Action`, so a hit reaction takes visual priority without making either state machine oscillate.
+   - `Death`: `Empty` is the default, with `Empty -> Die` on `IsDead`, then back to `Empty` at respawn. It must be the final, highest layer.
+5. Do not use `Any State` transitions in these four state machines. For every listed transition, disable `Has Exit Time`, set `Transition Duration` to `0`, and disable `Can Transition To Self`.
+6. Enable `Loop Time` only for `Idle` and `Move Forward In Place`. Disable it for `Bite Attack`, `Projectile Attack`, `Take Damage`, and `Die`.
+7. Keep `Apply Root Motion` disabled because the network player controller owns world movement. The controller derives action durations from the imported clips. The current death clip imports as `Take 001`; if a replacement clip cannot be found automatically, set `Death Animation Duration` on `NetworkPlayerController` to that clip's full duration.
+8. On `NetworkPlayerController`, set `Camera Focus Height Offset` to move only the local camera upward. Assign `Earth Debris Launch Point` to the animated `RigMouth` transform, or to a custom child transform positioned at the center of the mouth. Debris begins at that point and is directed toward the center-screen raycast target.
+
+Successful left-click voxel destruction sets `IsDigging` for its serialized `Digging Animation Duration`; accepted right-click debris shots set `IsAttacking` for the authoritative `Earth Debris Shot Cooldown`; nonlethal monster damage sets `IsHit` for its serialized `Hit Animation Duration`. Every accepted action restarts its state at the beginning, including rapid consecutive actions. Lethal damage and falls set `IsDead`, clear the other flags, play only the highest `Death` layer, then respawn. These events are synchronized to all connected clients.
+
 ## Troubleshooting
 
 - Spider does not move after a cube is destroyed: confirm the earth cubes have enabled colliders and wait for the short `Surface Graph Rebuild Delay`. The spider resumes when the master has rebuilt the exposed-face graph.

@@ -7,10 +7,13 @@ using UnityEngine.EventSystems;
 [RequireComponent(typeof(PhotonView))]
 public sealed class VoxelInteractor : MonoBehaviourPun
 {
+    private const float EarthDebrisAimDistance = 100f;
+
     [SerializeField] private float maximumTargetDistance = 5f;
     [SerializeField] private LayerMask targetLayers = ~0;
 
     private NetworkPlayerController playerController;
+    private PlayerStats playerStats;
     private VoxelSelectionOutline selectionOutline;
     private Vector3Int targetedVoxel;
     private bool hasTarget;
@@ -20,6 +23,7 @@ public sealed class VoxelInteractor : MonoBehaviourPun
     private void Awake()
     {
         playerController = GetComponent<NetworkPlayerController>();
+        playerStats = GetComponent<PlayerStats>();
     }
 
     private void Start()
@@ -39,7 +43,18 @@ public sealed class VoxelInteractor : MonoBehaviourPun
             return;
         }
 
+        if (playerStats == null)
+        {
+            playerStats = GetComponent<PlayerStats>();
+        }
+
         ProceduralVoxelWorld world = ProceduralVoxelWorld.Instance;
+
+        if (playerStats != null && !playerStats.IsAlive)
+        {
+            SetTarget(false, default, default, world);
+            return;
+        }
 
         if (isQuestionInputBlocked)
         {
@@ -77,7 +92,16 @@ public sealed class VoxelInteractor : MonoBehaviourPun
 
         if (Input.GetMouseButtonDown(1) && !IsPointerOverUi())
         {
-            world.RequestFireEarthDebris(ray.origin, ray.direction);
+            Transform launchPoint = playerController.EarthDebrisLaunchPoint;
+            Vector3 earthDebrisOrigin = launchPoint != null ? launchPoint.position : ray.origin;
+            Vector3 aimPoint = GetEarthDebrisAimPoint(ray);
+            Vector3 earthDebrisDirection = aimPoint - earthDebrisOrigin;
+
+            world.RequestFireEarthDebris(
+                earthDebrisOrigin,
+                earthDebrisDirection.sqrMagnitude > Mathf.Epsilon
+                    ? earthDebrisDirection.normalized
+                    : ray.direction);
         }
 
         if (!hasTarget || !Input.GetMouseButtonDown(0) || IsPointerOverUi())
@@ -121,6 +145,34 @@ public sealed class VoxelInteractor : MonoBehaviourPun
     private static bool IsPointerOverUi()
     {
         return EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+    }
+
+    private Vector3 GetEarthDebrisAimPoint(Ray centerAimRay)
+    {
+        RaycastHit[] hits = Physics.RaycastAll(
+            centerAimRay,
+            EarthDebrisAimDistance,
+            targetLayers,
+            QueryTriggerInteraction.Ignore);
+        float closestDistance = float.PositiveInfinity;
+        Vector3 aimPoint = default;
+
+        foreach (RaycastHit hit in hits)
+        {
+            if (hit.collider == null ||
+                hit.collider.GetComponentInParent<NetworkPlayerController>() == playerController ||
+                hit.distance >= closestDistance)
+            {
+                continue;
+            }
+
+            closestDistance = hit.distance;
+            aimPoint = hit.point;
+        }
+
+        return closestDistance < float.PositiveInfinity
+            ? aimPoint
+            : centerAimRay.GetPoint(EarthDebrisAimDistance);
     }
 
     private void OnDestroy()

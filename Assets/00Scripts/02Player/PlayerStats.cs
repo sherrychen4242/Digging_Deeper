@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using Photon.Pun;
 using Photon.Realtime;
 using UnityEngine;
@@ -25,12 +26,14 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
     public int CubesDestroyedThisMatch { get; private set; }
     public int CrystalsFoundThisMatch { get; private set; }
     public int MonstersDestroyedThisMatch { get; private set; }
-    public bool IsAlive => HasUnlimitedResources || Health > 0;
+    public bool IsAlive => !isRespawning && (HasUnlimitedResources || Health > 0);
     public bool HasUnlimitedResources =>
         photonView.Owner != null && photonView.Owner.IsMasterClient;
 
     private bool isInitialized;
     private bool respawnRequested;
+    private bool isRespawning;
+    private Coroutine respawnAfterDeathRoutine;
     private int savedCubesDestroyedThisMatch;
     private int savedCrystalsFoundThisMatch;
     private int savedMonstersDestroyedThisMatch;
@@ -231,7 +234,7 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
     {
         EnsureInitialized();
 
-        if (!PhotonNetwork.IsMasterClient || amount <= 0 || HasUnlimitedResources ||
+        if (!PhotonNetwork.IsMasterClient || !IsAlive || amount <= 0 || HasUnlimitedResources ||
             PhotonNetwork.Time < questionImmunityEndTime)
         {
             return;
@@ -241,11 +244,43 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
 
         if (Health == 0)
         {
-            RespawnOnMaster(true);
+            BroadcastStats();
+            BeginDeathSequenceOnMaster(true);
             return;
         }
 
         BroadcastStats();
+        PlayHitAnimationOnMaster();
+    }
+
+    public void PlayDiggingAnimationOnMaster()
+    {
+        if (!PhotonNetwork.IsMasterClient || !IsAlive)
+        {
+            return;
+        }
+
+        NetworkPlayerController controller = GetComponent<NetworkPlayerController>();
+
+        if (controller != null)
+        {
+            controller.PlayDiggingAnimationOnMaster();
+        }
+    }
+
+    public void PlayAttackingAnimationOnMaster(float animationDuration)
+    {
+        if (!PhotonNetwork.IsMasterClient || !IsAlive)
+        {
+            return;
+        }
+
+        NetworkPlayerController controller = GetComponent<NetworkPlayerController>();
+
+        if (controller != null)
+        {
+            controller.PlayAttackingAnimationOnMaster(animationDuration);
+        }
     }
 
     public void RequestFallRespawn()
@@ -259,7 +294,7 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
 
         if (PhotonNetwork.IsMasterClient)
         {
-            RespawnOnMaster(false);
+            BeginDeathSequenceOnMaster(false);
             return;
         }
 
@@ -467,7 +502,7 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
             return;
         }
 
-        RespawnOnMaster(false);
+        BeginDeathSequenceOnMaster(false);
     }
 
     [PunRPC]
@@ -613,9 +648,71 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
         photonView.RPC(nameof(ApplyRespawn), RpcTarget.All, respawnPosition);
     }
 
+    private void BeginDeathSequenceOnMaster(bool restoreHealth)
+    {
+        if (!PhotonNetwork.IsMasterClient || isRespawning)
+        {
+            return;
+        }
+
+        isRespawning = true;
+        respawnRequested = true;
+        photonView.RPC(nameof(ApplyDeathState), RpcTarget.All, true);
+
+        NetworkPlayerController controller = GetComponent<NetworkPlayerController>();
+        float deathAnimationDuration = controller != null
+            ? controller.DeathAnimationDuration
+            : 0.01f;
+
+        if (respawnAfterDeathRoutine != null)
+        {
+            StopCoroutine(respawnAfterDeathRoutine);
+        }
+
+        respawnAfterDeathRoutine = StartCoroutine(
+            RespawnAfterDeath(Mathf.Max(0.01f, deathAnimationDuration), restoreHealth));
+    }
+
+    private IEnumerator RespawnAfterDeath(float delay, bool restoreHealth)
+    {
+        yield return new WaitForSeconds(delay);
+        respawnAfterDeathRoutine = null;
+
+        if (PhotonNetwork.IsMasterClient && isRespawning)
+        {
+            RespawnOnMaster(restoreHealth);
+        }
+    }
+
+    private void PlayHitAnimationOnMaster()
+    {
+        NetworkPlayerController controller = GetComponent<NetworkPlayerController>();
+
+        if (controller != null)
+        {
+            controller.PlayHitAnimationOnMaster();
+        }
+    }
+
+    [PunRPC]
+    private void ApplyDeathState(bool isDead)
+    {
+        isRespawning = isDead;
+        NetworkPlayerController controller = GetComponent<NetworkPlayerController>();
+
+        if (controller != null)
+        {
+            controller.SetDeadAnimation(isDead);
+        }
+
+        NotifyStatsChanged();
+    }
+
     [PunRPC]
     private void ApplyRespawn(Vector3 respawnPosition)
     {
+        isRespawning = false;
+        respawnAfterDeathRoutine = null;
         NetworkPlayerController controller = GetComponent<NetworkPlayerController>();
 
         if (controller != null)
@@ -628,6 +725,7 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
         }
 
         respawnRequested = false;
+        NotifyStatsChanged();
     }
 
     private void NotifyStatsChanged()

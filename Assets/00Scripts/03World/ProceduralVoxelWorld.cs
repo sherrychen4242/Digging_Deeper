@@ -786,6 +786,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
         ApplyDestroyedVoxel(voxelPosition);
         playerStats.RecordCubeDestroyedOnMaster();
+        playerStats.PlayDiggingAnimationOnMaster();
 
         PhotonNetwork.RaiseEvent(
             GameplayEventCodes.VoxelDestroyed,
@@ -978,6 +979,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
         nextEarthDebrisShotTimeByActor[actorNumber] =
             currentTime + earthDebrisShotCooldown;
+        playerStats.PlayAttackingAnimationOnMaster(earthDebrisShotCooldown);
 
         int projectileId = ++nextEarthDebrisProjectileId;
         Vector3 normalizedDirection = direction.normalized;
