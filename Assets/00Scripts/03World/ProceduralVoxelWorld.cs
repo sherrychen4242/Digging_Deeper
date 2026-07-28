@@ -69,6 +69,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     [SerializeField, FormerlySerializedAs("diamondPrefab")] private GameObject crystalPrefab;
     [SerializeField] private GameObject magicOrbPrefab;
     [SerializeField] private GameObject earthDebrisPrefab;
+    [SerializeField] private GameObject earthDebrisWaterParticleEffectPrefab;
     [SerializeField] private GameObject earthDestroyParticleEffectPrefab;
     [SerializeField] private float earthDestroyEffectFallbackLifetime = 4f;
 
@@ -94,6 +95,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     [SerializeField, Min(0.1f)] private float earthDebrisProjectileSpeed = 20f;
     [SerializeField, Min(0.1f)] private float earthDebrisProjectileLifetime = 3f;
     [SerializeField, Min(0.1f)] private float maximumEarthDebrisShotOriginDistance = 3f;
+    [SerializeField, Min(0f)] private float earthDebrisWaterParticleEffectForwardOffset = 0.25f;
 
     [Header("Spider Surface Navigation")]
     [SerializeField, FormerlySerializedAs("navMeshRebuildDelay"), Min(0f)]
@@ -1303,6 +1305,8 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             return;
         }
 
+        SpawnEarthDebrisWaterEffect(position, direction);
+
         GameObject projectileObject = new GameObject($"EarthDebrisProjectile_{projectileId}");
         projectileObject.transform.SetParent(transform, true);
         EarthDebrisProjectile projectile = projectileObject.AddComponent<EarthDebrisProjectile>();
@@ -1723,6 +1727,28 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
         float destroyAfterSeconds = CalculateEffectLifetime(effect);
         Destroy(effect, destroyAfterSeconds);
+    }
+
+    private void SpawnEarthDebrisWaterEffect(Vector3 position, Vector3 direction)
+    {
+        if (earthDebrisWaterParticleEffectPrefab == null)
+        {
+            return;
+        }
+
+        Vector3 normalizedDirection = direction.sqrMagnitude > Mathf.Epsilon
+            ? direction.normalized
+            : Vector3.forward;
+        Quaternion rotation = Quaternion.FromToRotation(Vector3.up, normalizedDirection);
+        Vector3 effectPosition = position + normalizedDirection *
+            earthDebrisWaterParticleEffectForwardOffset;
+        GameObject effect = Instantiate(
+            earthDebrisWaterParticleEffectPrefab,
+            effectPosition,
+            rotation,
+            transform);
+
+        Destroy(effect, CalculateEffectLifetime(effect));
     }
 
     private float CalculateEffectLifetime(GameObject effect)

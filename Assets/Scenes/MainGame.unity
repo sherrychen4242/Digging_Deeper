@@ -1892,10 +1892,11 @@ MonoBehaviour:
   crystalPrefab: {fileID: 2154972310632589500, guid: 2acc8f2c794674207b11b221a1bb256e, type: 3}
   magicOrbPrefab: {fileID: 3663361375122975246, guid: 6b706378824934317bb68c980a70cab1, type: 3}
   earthDebrisPrefab: {fileID: 936608907743275910, guid: 8b437f72766ed46a3bbca1730d6db09e, type: 3}
+  earthDebrisWaterParticleEffectPrefab: {fileID: 8585649807550039280, guid: 224c4574d4d272a4b92df19ede61b338, type: 3}
   earthDestroyParticleEffectPrefab: {fileID: 368847735381347862, guid: 27601bdc9010241b9a65d5211acdbb39, type: 3}
   earthDestroyEffectFallbackLifetime: 4
-  monsterChancePercent: 2
-  waterChancePercent: 3
+  monsterChancePercent: 10
+  waterChancePercent: 10
   crystalChancePercent: 10
   maximumDestroyDistance: 5
   pickupDistance: 2
@@ -1909,6 +1910,7 @@ MonoBehaviour:
   earthDebrisProjectileSpeed: 20
   earthDebrisProjectileLifetime: 3
   maximumEarthDebrisShotOriginDistance: 3
+  earthDebrisWaterParticleEffectForwardOffset: 0.15
   surfaceGraphRebuildDelay: 0.2
   monsterMoveSpeed: 2
   monsterAttackDistance: 1.25
