@@ -254,6 +254,57 @@ public static class GardenPlayerProgress
         return true;
     }
 
+    public static bool TrySetPreparedCropsForNextSession(
+        IEnumerable<string> cropIds,
+        out string unavailableCropId)
+    {
+        GardenSaveData data = LoadData();
+        List<string> requestedCropIds = new List<string>();
+
+        if (cropIds != null)
+        {
+            foreach (string cropId in cropIds)
+            {
+                if (!string.IsNullOrWhiteSpace(cropId) &&
+                    !ContainsCropId(requestedCropIds, cropId))
+                {
+                    requestedCropIds.Add(cropId);
+                }
+            }
+        }
+
+        foreach (string cropId in requestedCropIds)
+        {
+            if (!ContainsCropId(data.preparedCropIds, cropId) &&
+                GetStackAmount(data.harvestedCrops, cropId) <= 0)
+            {
+                unavailableCropId = cropId;
+                return false;
+            }
+        }
+
+        foreach (string preparedCropId in data.preparedCropIds)
+        {
+            if (!ContainsCropId(requestedCropIds, preparedCropId))
+            {
+                AddToStack(data.harvestedCrops, preparedCropId, 1);
+            }
+        }
+
+        foreach (string cropId in requestedCropIds)
+        {
+            if (!ContainsCropId(data.preparedCropIds, cropId))
+            {
+                TryRemoveFromStack(data.harvestedCrops, cropId, 1);
+            }
+        }
+
+        data.preparedCropIds = requestedCropIds;
+        SaveData(data);
+        unavailableCropId = null;
+        return true;
+    }
+
     public static IReadOnlyList<string> TakePreparedCropsForSession()
     {
         GardenSaveData data = LoadData();
@@ -388,6 +439,24 @@ public static class GardenPlayerProgress
         }
 
         return 0;
+    }
+
+    private static bool ContainsCropId(IEnumerable<string> cropIds, string cropId)
+    {
+        if (cropIds == null || string.IsNullOrWhiteSpace(cropId))
+        {
+            return false;
+        }
+
+        foreach (string existingCropId in cropIds)
+        {
+            if (string.Equals(existingCropId, cropId, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void AddToStack(List<GardenItemStack> stacks, string itemId, int amount)

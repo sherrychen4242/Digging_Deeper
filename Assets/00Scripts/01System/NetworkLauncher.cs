@@ -7,6 +7,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
+using UnityEngine.Serialization;
 using UnityEngine.UI;
 
 public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
@@ -55,10 +56,20 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
     [Header("Garden UI")]
     [SerializeField] private string gardenSceneName = "Garden";
     [SerializeField] private GardenCropCatalog gardenCropCatalog;
-    [SerializeField] private Button gardenButton;
-    [SerializeField] private Transform cropLoadoutButtonContainer;
-    [SerializeField] private Button cropLoadoutButtonPrefab;
-    [SerializeField] private TMP_Text cropLoadoutStatusText;
+
+    [Header("Main Menu Garden UI")]
+    [SerializeField, FormerlySerializedAs("gardenButton")]
+    private Button mainMenuGardenButton;
+
+    [Header("Room Garden UI")]
+    [SerializeField] private Button roomGardenButton;
+    [SerializeField] private Button inventoryButton;
+    [SerializeField] private GameObject cropInventoryPanel;
+    [SerializeField] private Transform cropInventoryItemContainer;
+    [SerializeField] private Toggle cropInventoryItemPrefab;
+    [SerializeField] private Button cropInventoryConfirmButton;
+    [SerializeField] private Button cropInventoryCancelButton;
+    [SerializeField] private TMP_Text cropInventoryStatusText;
 
     [Header("Developer Shortcuts")]
     [SerializeField] private bool enableResetSavedProgressShortcut;
@@ -68,10 +79,13 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
 
     private readonly Dictionary<string, RoomInfo> cachedRoomList =
         new Dictionary<string, RoomInfo>();
-    private readonly System.Collections.Generic.List<GameObject> generatedGardenLoadoutButtons =
-        new System.Collections.Generic.List<GameObject>();
+    private readonly List<GameObject> generatedCropInventoryItems = new List<GameObject>();
+    private readonly HashSet<string> selectedCropInventoryIds =
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-    private GameObject generatedGardenUiRoot;
+    private GameObject generatedMainMenuGardenUiRoot;
+    private GameObject generatedRoomGardenUiRoot;
+    private GameObject generatedCropInventoryPanel;
     private bool gardenUiBound;
     private bool openingGardenAfterLeavingRoom;
     private bool isCreateRoomPanelVisible;
@@ -110,7 +124,7 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         SetLobbyButtonsInteractable(false);
         SetQuestionWorkbookPanelVisible(false);
         RefreshQuestionWorkbookStatus();
-        RefreshGardenLoadoutUi();
+        SetCropInventoryPanelVisible(false);
 
         PhotonNetwork.GameVersion = GameVersion;
 
@@ -368,7 +382,7 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
 
         if (!Application.CanStreamedLevelBeLoaded(gardenSceneName))
         {
-            SetGardenLoadoutStatus(
+            SetGardenNavigationStatus(
                 $"Add {gardenSceneName} to Build Settings before opening the garden.");
             return;
         }
@@ -389,28 +403,62 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         SceneManager.LoadScene(gardenSceneName);
     }
 
-    public void PrepareCropForNextSession(string cropId)
+    public void OpenCropInventory()
     {
-        GardenCropDefinition crop = GardenCropCatalogResolver.FindCrop(gardenCropCatalog, cropId);
-
-        if (crop == null)
+        if (!PhotonNetwork.InRoom)
         {
-            SetGardenLoadoutStatus("That crop is not available in the current catalog.");
+            SetGardenNavigationStatus("Join a room before equipping crops.");
             return;
         }
 
-        if (GardenPlayerProgress.TryPrepareCropForNextSession(crop.CropId))
+        selectedCropInventoryIds.Clear();
+
+        foreach (string cropId in GardenPlayerProgress.GetPreparedCropIds())
         {
-            SetGardenLoadoutStatus(
-                $"{crop.DisplayName} will be consumed when your next game session begins.");
-        }
-        else
-        {
-            SetGardenLoadoutStatus(
-                $"You need an unprepared harvested {crop.DisplayName} to use it next session.");
+            selectedCropInventoryIds.Add(cropId);
         }
 
-        RefreshGardenLoadoutUi();
+        RefreshCropInventoryUi();
+        SetCropInventoryStatus("Select crops for your next game session.");
+        SetCropInventoryPanelVisible(true);
+    }
+
+    public void ConfirmCropInventory()
+    {
+        if (!PhotonNetwork.InRoom)
+        {
+            SetCropInventoryPanelVisible(false);
+            SetGardenNavigationStatus("Join a room before equipping crops.");
+            return;
+        }
+
+        if (!GardenPlayerProgress.TrySetPreparedCropsForNextSession(
+                selectedCropInventoryIds,
+                out string unavailableCropId))
+        {
+            GardenCropDefinition unavailableCrop =
+                GardenCropCatalogResolver.FindCrop(gardenCropCatalog, unavailableCropId);
+            string cropName = unavailableCrop != null
+                ? unavailableCrop.DisplayName
+                : unavailableCropId;
+            SetCropInventoryStatus($"You no longer have a harvested {cropName} available.");
+            RefreshCropInventoryUi();
+            return;
+        }
+
+        SetCropInventoryPanelVisible(false);
+        selectedCropInventoryIds.Clear();
+
+        if (roomStatusText != null)
+        {
+            roomStatusText.text = "Crop loadout saved for the next game session.";
+        }
+    }
+
+    public void CancelCropInventory()
+    {
+        selectedCropInventoryIds.Clear();
+        SetCropInventoryPanelVisible(false);
     }
 
     public void BrowseForQuestionWorkbook()
@@ -609,6 +657,7 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
     {
         SetCreateRoomPanelVisible(false);
         SetRoomListPanelVisible(false);
+        SetCropInventoryPanelVisible(false);
         ShowOnlyPanel(lobbyPanel);
         SetQuestionWorkbookPanelVisible(false);
         lobbyStatusText.text = "Connected. Create or join a room.";
@@ -619,6 +668,7 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
     {
         SetCreateRoomPanelVisible(false);
         SetRoomListPanelVisible(false);
+        SetCropInventoryPanelVisible(false);
         ShowOnlyPanel(roomPanel);
         roomStatusText.text = "Waiting for the host to start.";
         RefreshRoomUI();
@@ -852,98 +902,261 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
 
     private void EnsureGardenUi()
     {
-        if (gardenButton != null && cropLoadoutButtonContainer != null &&
-            cropLoadoutStatusText != null)
+        bool needsMainMenuFallback = mainMenuGardenButton == null;
+        bool needsRoomToolbarFallback = roomGardenButton == null || inventoryButton == null;
+        bool needsInventoryFallback = !HasManualCropInventoryUi();
+
+        if (!needsMainMenuFallback && !needsRoomToolbarFallback && !needsInventoryFallback)
         {
             return;
         }
 
         Transform canvasTransform = GetOrCreateGardenCanvas();
 
-        if (generatedGardenUiRoot == null)
+        if (needsMainMenuFallback)
         {
-            RectTransform root = CreateUiContainer(
-                "Garden Runtime Menu",
-                canvasTransform,
-                new Vector2(-18f, 18f),
-                new Vector2(340f, 330f),
-                new Vector2(1f, 0f));
-            generatedGardenUiRoot = root.gameObject;
-            Image rootImage = generatedGardenUiRoot.AddComponent<Image>();
-            rootImage.color = new Color(0.04f, 0.13f, 0.10f, 0.92f);
+            EnsureFallbackMainMenuGardenButton(canvasTransform);
+        }
 
-            if (gardenButton == null)
-            {
-                gardenButton = CreateUiButton(
-                    "Open Garden Button",
-                    root,
-                    "Garden",
-                    new Vector2(14f, -14f),
-                    new Vector2(312f, 40f));
-            }
+        if (needsRoomToolbarFallback)
+        {
+            EnsureFallbackRoomGardenToolbar(canvasTransform);
+        }
 
-            if (cropLoadoutStatusText == null)
-            {
-                cropLoadoutStatusText = CreateUiText(
-                    "Garden Loadout Status",
-                    root,
-                    new Vector2(14f, -62f),
-                    new Vector2(312f, 74f),
-                    17f,
-                    TextAlignmentOptions.TopLeft);
-            }
-
-            CreateUiText(
-                "Garden Crop Loadout Title",
-                root,
-                new Vector2(14f, -142f),
-                new Vector2(312f, 26f),
-                19f,
-                TextAlignmentOptions.Left).text = "Session Crops";
-
-            if (cropLoadoutButtonContainer == null)
-            {
-                cropLoadoutButtonContainer = CreateUiContainer(
-                    "Garden Loadout Buttons",
-                    root,
-                    new Vector2(14f, -170f),
-                    new Vector2(312f, 138f),
-                    new Vector2(0f, 1f));
-            }
+        if (needsInventoryFallback)
+        {
+            EnsureFallbackCropInventoryPanel(canvasTransform);
         }
     }
 
     private void BindGardenUi()
     {
-        if (gardenUiBound || gardenButton == null)
+        if (gardenUiBound)
         {
             return;
         }
 
-        gardenButton.onClick.AddListener(OpenGarden);
+        if (mainMenuGardenButton != null)
+        {
+            mainMenuGardenButton.onClick.AddListener(OpenGarden);
+        }
+
+        if (roomGardenButton != null)
+        {
+            roomGardenButton.onClick.AddListener(OpenGarden);
+        }
+
+        if (inventoryButton != null)
+        {
+            inventoryButton.onClick.AddListener(OpenCropInventory);
+        }
+
+        if (cropInventoryConfirmButton != null)
+        {
+            cropInventoryConfirmButton.onClick.AddListener(ConfirmCropInventory);
+        }
+
+        if (cropInventoryCancelButton != null)
+        {
+            cropInventoryCancelButton.onClick.AddListener(CancelCropInventory);
+        }
+
         gardenUiBound = true;
     }
 
-    private void RefreshGardenLoadoutUi()
+    private bool HasManualCropInventoryUi()
     {
-        if (cropLoadoutButtonContainer == null)
+        return cropInventoryPanel != null && cropInventoryItemContainer != null &&
+            cropInventoryConfirmButton != null && cropInventoryCancelButton != null;
+    }
+
+    private void EnsureFallbackMainMenuGardenButton(Transform canvasTransform)
+    {
+        if (generatedMainMenuGardenUiRoot != null)
         {
             return;
         }
 
-        foreach (GameObject generatedButton in generatedGardenLoadoutButtons)
+        RectTransform root = CreateUiContainer(
+            "Garden Runtime Main Menu Button",
+            canvasTransform,
+            new Vector2(18f, -18f),
+            new Vector2(156f, 44f),
+            new Vector2(0f, 1f));
+        generatedMainMenuGardenUiRoot = root.gameObject;
+        mainMenuGardenButton = CreateUiButton(
+            "Open Garden Button",
+            root,
+            "Garden",
+            Vector2.zero,
+            new Vector2(156f, 44f));
+    }
+
+    private void EnsureFallbackRoomGardenToolbar(Transform canvasTransform)
+    {
+        if (generatedRoomGardenUiRoot == null)
         {
-            if (generatedButton != null)
+            RectTransform root = CreateUiContainer(
+                "Garden Runtime Room Toolbar",
+                canvasTransform,
+                Vector2.zero,
+                Vector2.zero,
+                new Vector2(0.5f, 1f));
+            root.anchorMin = new Vector2(0f, 1f);
+            root.anchorMax = new Vector2(1f, 1f);
+            root.pivot = new Vector2(0.5f, 1f);
+            root.sizeDelta = new Vector2(0f, 62f);
+            generatedRoomGardenUiRoot = root.gameObject;
+        }
+
+        Transform toolbar = generatedRoomGardenUiRoot.transform;
+
+        if (roomGardenButton == null)
+        {
+            roomGardenButton = CreateUiButton(
+                "Room Garden Button",
+                toolbar,
+                "Garden",
+                new Vector2(18f, -8f),
+                new Vector2(156f, 44f));
+        }
+
+        if (inventoryButton == null)
+        {
+            inventoryButton = CreateUiButton(
+                "Room Inventory Button",
+                toolbar,
+                "Inventory",
+                new Vector2(0f, -8f),
+                new Vector2(156f, 44f));
+            RectTransform inventoryButtonRect = inventoryButton.transform as RectTransform;
+
+            if (inventoryButtonRect != null)
             {
-                Destroy(generatedButton);
+                inventoryButtonRect.anchorMin = new Vector2(0.5f, 1f);
+                inventoryButtonRect.anchorMax = new Vector2(0.5f, 1f);
+                inventoryButtonRect.pivot = new Vector2(0.5f, 1f);
+            }
+        }
+    }
+
+    private void EnsureFallbackCropInventoryPanel(Transform canvasTransform)
+    {
+        if (generatedCropInventoryPanel != null)
+        {
+            return;
+        }
+
+        RectTransform panel = CreateUiContainer(
+            "Garden Runtime Crop Inventory",
+            canvasTransform,
+            Vector2.zero,
+            new Vector2(500f, 560f),
+            new Vector2(0.5f, 0.5f));
+        generatedCropInventoryPanel = panel.gameObject;
+        cropInventoryPanel = generatedCropInventoryPanel;
+
+        Image panelImage = generatedCropInventoryPanel.AddComponent<Image>();
+        panelImage.color = new Color(0.04f, 0.13f, 0.10f, 0.96f);
+
+        CreateUiText(
+            "Inventory Title",
+            panel,
+            new Vector2(20f, -18f),
+            new Vector2(460f, 30f),
+            23f,
+            TextAlignmentOptions.Left).text = "Crop Inventory";
+
+        cropInventoryStatusText = CreateUiText(
+            "Inventory Status",
+            panel,
+            new Vector2(20f, -56f),
+            new Vector2(460f, 42f),
+            15f,
+            TextAlignmentOptions.TopLeft);
+
+        RectTransform scrollRoot = CreateUiContainer(
+            "Inventory Scroll View",
+            panel,
+            new Vector2(20f, -108f),
+            new Vector2(460f, 326f),
+            new Vector2(0f, 1f));
+        ScrollRect scrollRect = scrollRoot.gameObject.AddComponent<ScrollRect>();
+        scrollRect.horizontal = false;
+        scrollRect.vertical = true;
+        scrollRect.movementType = ScrollRect.MovementType.Clamped;
+
+        RectTransform viewport = CreateUiContainer(
+            "Viewport",
+            scrollRoot,
+            Vector2.zero,
+            Vector2.zero,
+            new Vector2(0.5f, 0.5f));
+        viewport.anchorMin = Vector2.zero;
+        viewport.anchorMax = Vector2.one;
+        viewport.offsetMin = Vector2.zero;
+        viewport.offsetMax = Vector2.zero;
+        viewport.gameObject.AddComponent<RectMask2D>();
+
+        RectTransform content = CreateUiContainer(
+            "Crop Inventory Items",
+            viewport,
+            Vector2.zero,
+            Vector2.zero,
+            new Vector2(0.5f, 1f));
+        content.anchorMin = new Vector2(0f, 1f);
+        content.anchorMax = new Vector2(1f, 1f);
+        content.pivot = new Vector2(0.5f, 1f);
+        content.sizeDelta = Vector2.zero;
+        VerticalLayoutGroup layout = content.gameObject.AddComponent<VerticalLayoutGroup>();
+        layout.padding = new RectOffset(6, 6, 6, 6);
+        layout.spacing = 6f;
+        layout.childAlignment = TextAnchor.UpperCenter;
+        layout.childControlWidth = true;
+        layout.childControlHeight = true;
+        layout.childForceExpandWidth = true;
+        layout.childForceExpandHeight = false;
+        ContentSizeFitter contentSizeFitter = content.gameObject.AddComponent<ContentSizeFitter>();
+        contentSizeFitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+        contentSizeFitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+        scrollRect.viewport = viewport;
+        scrollRect.content = content;
+        cropInventoryItemContainer = content;
+
+        cropInventoryConfirmButton = CreateUiButton(
+            "Confirm Crop Inventory Button",
+            panel,
+            "Confirm",
+            new Vector2(20f, -470f),
+            new Vector2(220f, 42f));
+        cropInventoryCancelButton = CreateUiButton(
+            "Cancel Crop Inventory Button",
+            panel,
+            "Cancel",
+            new Vector2(260f, -470f),
+            new Vector2(220f, 42f));
+        generatedCropInventoryPanel.SetActive(false);
+    }
+
+    private void RefreshCropInventoryUi()
+    {
+        if (cropInventoryItemContainer == null)
+        {
+            return;
+        }
+
+        foreach (GameObject generatedItem in generatedCropInventoryItems)
+        {
+            if (generatedItem != null)
+            {
+                Destroy(generatedItem);
             }
         }
 
-        generatedGardenLoadoutButtons.Clear();
+        generatedCropInventoryItems.Clear();
         GardenCropCatalogResolver.RegisterCatalog(gardenCropCatalog);
-        System.Collections.Generic.IReadOnlyList<string> preparedCrops =
-            GardenPlayerProgress.GetPreparedCropIds();
-        int buttonIndex = 0;
+        int itemIndex = 0;
 
         foreach (GardenCropDefinition crop in GardenCropCatalogResolver.GetCrops(gardenCropCatalog))
         {
@@ -953,75 +1166,163 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
             }
 
             int harvestedCount = GardenPlayerProgress.GetHarvestedCropCount(crop.CropId);
-            bool alreadyPrepared = ContainsCrop(preparedCrops, crop.CropId);
-            Button button = CreateLoadoutButton(
-                $"Use {crop.DisplayName} ({harvestedCount})",
-                buttonIndex);
+            bool isSelected = selectedCropInventoryIds.Contains(crop.CropId);
+            string label = isSelected
+                ? $"{crop.DisplayName} (equipped; {harvestedCount} spare)"
+                : $"{crop.DisplayName} ({harvestedCount} harvested)";
+            Toggle item = CreateCropInventoryItem(label, itemIndex);
+            item.isOn = isSelected;
+            item.interactable = isSelected || harvestedCount > 0;
             string cropId = crop.CropId;
-            button.onClick.AddListener(() => PrepareCropForNextSession(cropId));
-            button.interactable = harvestedCount > 0 && !alreadyPrepared;
-            buttonIndex++;
+            item.onValueChanged.AddListener(isOn => SetCropInventoryItemSelected(cropId, isOn));
+            itemIndex++;
         }
 
-        string preparedText = preparedCrops.Count == 0
-            ? "Harvest a crop to prepare its session effect."
-            : $"Prepared: {string.Join(", ", preparedCrops)}";
-        SetGardenLoadoutStatus(preparedText);
+        if (itemIndex == 0)
+        {
+            SetCropInventoryStatus("No crops are available in the current catalog.");
+        }
     }
 
-    private Button CreateLoadoutButton(string label, int index)
+    private Toggle CreateCropInventoryItem(string label, int index)
     {
-        Button button = cropLoadoutButtonPrefab != null
-            ? Instantiate(cropLoadoutButtonPrefab, cropLoadoutButtonContainer)
-            : CreateUiButton(
-                "Generated Session Crop Button",
-                cropLoadoutButtonContainer,
+        Toggle item = cropInventoryItemPrefab != null
+            ? Instantiate(cropInventoryItemPrefab, cropInventoryItemContainer)
+            : CreateUiToggle(
+                "Generated Crop Inventory Item",
+                cropInventoryItemContainer,
                 label,
-                new Vector2(0f, -index * 38f),
-                new Vector2(312f, 32f));
-        TMP_Text buttonText = button.GetComponentInChildren<TMP_Text>(true);
+                new Vector2(0f, -index * 42f),
+                new Vector2(448f, 36f));
+            item.group = null;
+        TMP_Text itemText = item.GetComponentInChildren<TMP_Text>(true);
 
-        if (buttonText != null)
+        if (itemText != null)
         {
-            buttonText.text = label;
+            itemText.text = label;
         }
 
-        RectTransform buttonRect = button.transform as RectTransform;
+        RectTransform itemRect = item.transform as RectTransform;
 
-        if (buttonRect != null && cropLoadoutButtonContainer.GetComponent<LayoutGroup>() == null)
+        if (itemRect != null && cropInventoryItemContainer.GetComponent<LayoutGroup>() == null)
         {
-            buttonRect.anchorMin = new Vector2(0f, 1f);
-            buttonRect.anchorMax = new Vector2(0f, 1f);
-            buttonRect.pivot = new Vector2(0f, 1f);
-            buttonRect.anchoredPosition = new Vector2(0f, -index * 38f);
-            buttonRect.sizeDelta = new Vector2(312f, 32f);
+            itemRect.anchorMin = new Vector2(0f, 1f);
+            itemRect.anchorMax = new Vector2(0f, 1f);
+            itemRect.pivot = new Vector2(0f, 1f);
+            itemRect.anchoredPosition = new Vector2(0f, -index * 42f);
+            itemRect.sizeDelta = new Vector2(448f, 36f);
         }
 
-        generatedGardenLoadoutButtons.Add(button.gameObject);
-        return button;
+        generatedCropInventoryItems.Add(item.gameObject);
+        return item;
     }
 
-    private void SetGardenLoadoutStatus(string message)
+    private void SetCropInventoryItemSelected(string cropId, bool isSelected)
     {
-        if (cropLoadoutStatusText != null)
+        if (isSelected)
         {
-            cropLoadoutStatusText.text = message;
+            selectedCropInventoryIds.Add(cropId);
+        }
+        else
+        {
+            selectedCropInventoryIds.Remove(cropId);
+        }
+
+        SetCropInventoryStatus(
+            selectedCropInventoryIds.Count == 0
+                ? "No crops selected."
+                : $"{selectedCropInventoryIds.Count} crop(s) selected.");
+    }
+
+    private void SetCropInventoryPanelVisible(bool isVisible)
+    {
+        if (cropInventoryPanel != null)
+        {
+            cropInventoryPanel.SetActive(isVisible);
         }
     }
 
-    private static bool ContainsCrop(
-        System.Collections.Generic.IReadOnlyList<string> cropIds,
-        string cropId)
+    private void SetCropInventoryStatus(string message)
     {
-        foreach (string existingCropId in cropIds)
+        if (cropInventoryStatusText != null)
         {
-            if (string.Equals(existingCropId, cropId, System.StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
+            cropInventoryStatusText.text = message;
+        }
+    }
+
+    private void SetGardenNavigationStatus(string message)
+    {
+        if (PhotonNetwork.InRoom && roomStatusText != null)
+        {
+            roomStatusText.text = message;
+            return;
         }
 
-        return false;
+        if (connectionPanel != null && connectionPanel.activeInHierarchy &&
+            connectionStatusText != null)
+        {
+            connectionStatusText.text = message;
+            return;
+        }
+
+        if (lobbyStatusText != null)
+        {
+            lobbyStatusText.text = message;
+        }
+    }
+
+    private static Toggle CreateUiToggle(
+        string objectName,
+        Transform parent,
+        string label,
+        Vector2 anchoredPosition,
+        Vector2 size)
+    {
+        GameObject toggleObject = new GameObject(
+            objectName,
+            typeof(RectTransform),
+            typeof(Image),
+            typeof(Toggle),
+            typeof(LayoutElement));
+        RectTransform toggleRect = toggleObject.GetComponent<RectTransform>();
+        toggleRect.SetParent(parent, false);
+        toggleRect.anchorMin = new Vector2(0f, 1f);
+        toggleRect.anchorMax = new Vector2(0f, 1f);
+        toggleRect.pivot = new Vector2(0f, 1f);
+        toggleRect.anchoredPosition = anchoredPosition;
+        toggleRect.sizeDelta = size;
+
+        Image background = toggleObject.GetComponent<Image>();
+        background.color = new Color(0.12f, 0.31f, 0.19f, 1f);
+        Toggle toggle = toggleObject.GetComponent<Toggle>();
+        toggle.targetGraphic = background;
+        LayoutElement layoutElement = toggleObject.GetComponent<LayoutElement>();
+        layoutElement.preferredHeight = 36f;
+
+        GameObject checkmarkObject = new GameObject(
+            "Checkmark",
+            typeof(RectTransform),
+            typeof(Image));
+        RectTransform checkmarkRect = checkmarkObject.GetComponent<RectTransform>();
+        checkmarkRect.SetParent(toggleObject.transform, false);
+        checkmarkRect.anchorMin = new Vector2(0f, 0.5f);
+        checkmarkRect.anchorMax = new Vector2(0f, 0.5f);
+        checkmarkRect.pivot = new Vector2(0f, 0.5f);
+        checkmarkRect.anchoredPosition = new Vector2(10f, 0f);
+        checkmarkRect.sizeDelta = new Vector2(18f, 18f);
+        Image checkmark = checkmarkObject.GetComponent<Image>();
+        checkmark.color = new Color(0.34f, 0.88f, 0.52f, 1f);
+        toggle.graphic = checkmark;
+
+        TMP_Text itemLabel = CreateUiText(
+            "Label",
+            toggleObject.transform,
+            new Vector2(40f, 0f),
+            new Vector2(size.x - 48f, size.y),
+            16f,
+            TextAlignmentOptions.Left);
+        itemLabel.text = label;
+        return toggle;
     }
 
     private static Transform GetOrCreateGardenCanvas()
@@ -1155,6 +1456,21 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         connectionPanel.SetActive(panelToShow == connectionPanel);
         lobbyPanel.SetActive(panelToShow == lobbyPanel);
         roomPanel.SetActive(panelToShow == roomPanel);
+
+        if (generatedMainMenuGardenUiRoot != null)
+        {
+            generatedMainMenuGardenUiRoot.SetActive(panelToShow == connectionPanel);
+        }
+
+        if (generatedRoomGardenUiRoot != null)
+        {
+            generatedRoomGardenUiRoot.SetActive(panelToShow == roomPanel);
+        }
+
+        if (panelToShow != roomPanel)
+        {
+            SetCropInventoryPanelVisible(false);
+        }
 
         if (roomListPanel != null)
         {

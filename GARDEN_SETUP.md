@@ -56,17 +56,47 @@ No Inspector `On Click` entries are required. The manager registers all button l
 
 If any required UI reference is missing, the manager creates a full fallback panel with resource counts, land size, expansion, plot actions, shop, seed selection, status, and return controls.
 
-## 5. Wire Main Menu Crop Loadout
+## 5. Wire Main Menu And Room Crop Inventory
 
-On the object containing `NetworkLauncher`, assign:
+Crop selection now belongs to the joined-room panel, not the main menu. On the object containing `NetworkLauncher`, assign the shared `Garden Crop Catalog` and leave `Garden Scene Name` as `Garden` unless the scene has been renamed.
 
-1. `Garden Button` to the button that calls `OpenGarden`.
-2. The shared `Garden Crop Catalog`.
-3. `Crop Loadout Button Container`, preferably with a Vertical Layout Group.
-4. Optionally `Crop Loadout Button Prefab` containing a TMP label.
-5. `Crop Loadout Status Text`.
+### Main Menu Login Panel
 
-`NetworkLauncher` creates one `Use Crop` button per catalog crop. Selecting one spends a harvested vegetable and queues its effect for the next game session. The queue is consumed only when the local player spawns in `MainGame`, so a failed room start does not waste a crop. If the fields are unassigned, a lower-right runtime fallback panel is created. Opening Garden while in a Photon room leaves that room first.
+1. Open the main-menu scene and find the login/connection panel assigned to `Connection Panel` on `NetworkLauncher`.
+2. Add a standard Unity UI Button as a child of that panel. Label it `Garden` and place it wherever it fits the login layout.
+3. Drag that Button to `Main Menu Garden Button` in the `Main Menu Garden UI` section of `NetworkLauncher`.
+4. Do not add an Inspector `On Click` event. `NetworkLauncher` registers `OpenGarden` automatically.
+
+The main-menu button only opens the Garden scene. It does not display crops or equip any effects. Existing scenes that used the old `Garden Button` assignment retain it as `Main Menu Garden Button` automatically.
+
+### Room Panel Toolbar
+
+1. Find the joined-room panel assigned to `Room Panel` on `NetworkLauncher`.
+2. Add a `Garden` Button at the upper-left of that panel and assign it to `Room Garden Button` in `Room Garden UI`.
+3. Add an `Inventory` Button near the upper middle of the same panel and assign it to `Inventory Button`.
+4. Do not add Inspector `On Click` events. The Garden button opens `Garden`; because a Photon room cannot remain active across that scene transition, it first leaves the room. The Inventory button opens the crop inventory panel.
+
+### Crop Inventory Panel
+
+1. Create a panel under the room panel or its Canvas, name it `Crop Inventory Panel`, and disable it in the hierarchy so it starts closed.
+2. Add an optional TMP text field for the modal title and another for a short status message.
+3. Add a Scroll View or another scrollable content area for the crop rows. Its content `RectTransform` should use a `Vertical Layout Group`; add a `Content Size Fitter` with `Vertical Fit` set to `Preferred Size` when using a Scroll View.
+4. Drag the panel GameObject to `Crop Inventory Panel`, the content `RectTransform` to `Crop Inventory Item Container`, and the optional TMP status text to `Crop Inventory Status Text`.
+5. Create a reusable row prefab with a Unity UI `Toggle` and a TMP label. Do not assign it to a `Toggle Group`: crops must support multiple selection. The runtime changes the label to include the crop name and harvested count, then instantiates one row per crop in the catalog.
+6. Drag that Toggle prefab to `Crop Inventory Item Prefab`. This field is optional; without it, a readable runtime Toggle row is created for each crop.
+7. Add `Confirm` and `Cancel` Buttons along the bottom of the panel. Assign them to `Crop Inventory Confirm Button` and `Crop Inventory Cancel Button`.
+8. Do not add Inspector `On Click` or Toggle event entries. `NetworkLauncher` wires the buttons and generated crop rows itself.
+
+Opening Inventory begins with the crops already equipped for the next game selected. Changes remain local to the modal until `Confirm`. Confirm atomically returns any deselected crops to the harvested inventory and reserves one harvested item for every newly selected crop. `Cancel` leaves the saved loadout untouched. The selected crop effects are consumed only after the local player spawns in `MainGame`, so an unsuccessful room start does not spend them.
+
+### Runtime Fallbacks
+
+Manual wiring is preferred, but missing fields remain playable during UI assembly:
+
+- With no `Main Menu Garden Button`, a Garden button is created at the upper-left while the login/connection panel is active.
+- With either room toolbar button unassigned, the fallback places Garden at the upper-left and Inventory in the upper middle of the room UI.
+- If any required inventory references are missing (`Crop Inventory Panel`, `Crop Inventory Item Container`, `Crop Inventory Confirm Button`, or `Crop Inventory Cancel Button`), a complete scrollable inventory modal with Confirm and Cancel is created at runtime.
+- `Crop Inventory Item Prefab` and `Crop Inventory Status Text` are optional. The fallback also creates a Canvas and EventSystem when the scene has neither.
 
 ## 6. Configure Manual Summary Exit
 
