@@ -1,11 +1,13 @@
 using TMPro;
 using UnityEngine;
 using UnityEngine.Serialization;
+using UnityEngine.UI;
 
 public sealed class PlayerHud : MonoBehaviour
 {
     [SerializeField] private GameObject hudRoot;
     [SerializeField] private TMP_Text healthText;
+    [SerializeField] private Slider healthSlider;
     [SerializeField] private TMP_Text energyText;
     [SerializeField, FormerlySerializedAs("diamondsText")] private TMP_Text crystalsText;
     [SerializeField, FormerlySerializedAs("potionsText")] private TMP_Text waterText;
@@ -66,27 +68,34 @@ public sealed class PlayerHud : MonoBehaviour
 
         if (healthText != null)
         {
-            healthText.text = $"HP: {stats.Health}";
+            healthText.text = $"HP: {stats.Health}/{PlayerStats.StartingHealth}";
+        }
+
+        if (healthSlider != null)
+        {
+            healthSlider.minValue = 0f;
+            healthSlider.maxValue = PlayerStats.StartingHealth;
+            healthSlider.value = Mathf.Clamp(stats.Health, 0, PlayerStats.StartingHealth);
         }
 
         if (energyText != null)
         {
-            energyText.text = $"Energy: {stats.Energy}";
+            energyText.text = stats.Energy.ToString();
         }
 
         if (crystalsText != null)
         {
-            crystalsText.text = $"Crystals: {stats.Crystals}";
+            crystalsText.text = stats.Crystals.ToString();
         }
 
         if (waterText != null)
         {
-            waterText.text = $"Water: {stats.Water}";
+            waterText.text = stats.Water.ToString();
         }
 
         if (earthDebrisText != null)
         {
-            earthDebrisText.text = $"Earth Debris: {stats.EarthDebris}";
+            earthDebrisText.text = stats.EarthDebris.ToString();
         }
     }
 
@@ -103,6 +112,7 @@ public sealed class PlayerHud : MonoBehaviour
         }
 
         SetTextVisible(healthText, isVisible);
+        SetSliderVisible(healthSlider, isVisible);
         SetTextVisible(energyText, isVisible);
         SetTextVisible(crystalsText, isVisible);
         SetTextVisible(waterText, isVisible);
@@ -168,6 +178,14 @@ public sealed class PlayerHud : MonoBehaviour
         if (text != null && text.gameObject.activeSelf != isVisible)
         {
             text.gameObject.SetActive(isVisible);
+        }
+    }
+
+    private static void SetSliderVisible(Slider slider, bool isVisible)
+    {
+        if (slider != null && slider.gameObject.activeSelf != isVisible)
+        {
+            slider.gameObject.SetActive(isVisible);
         }
     }
 }
