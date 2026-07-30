@@ -242,7 +242,7 @@ public sealed class QuestionMasterPanel : MonoBehaviour
 
     private void UpdateCursorState()
     {
-        if (MatchSummaryOverlay.IsSummaryVisible)
+        if (MatchSummaryOverlay.IsSummaryVisible || PauseMenuController.IsAnyMenuOpen)
         {
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;

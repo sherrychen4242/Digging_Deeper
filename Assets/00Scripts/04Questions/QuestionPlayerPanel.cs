@@ -280,7 +280,8 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
         {
             EnsureQuestionCursorVisible();
         }
-        else if (!IsMasterMenuVisible() && !MatchSummaryOverlay.IsSummaryVisible)
+        else if (!IsMasterMenuVisible() && !MatchSummaryOverlay.IsSummaryVisible &&
+                 !PauseMenuController.IsAnyMenuOpen)
         {
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;

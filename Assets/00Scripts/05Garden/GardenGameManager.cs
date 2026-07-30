@@ -51,6 +51,14 @@ public sealed class GardenGameManager : MonoBehaviour
     [SerializeField, Min(0.1f)] private float gardenInteractionDistance = 3f;
     [SerializeField, Min(0f)] private float gardenPlayerBoundaryPadding = 0.35f;
 
+    [Header("Garden Action Effects")]
+    [SerializeField] private GameObject plowParticleEffectPrefab;
+    [SerializeField] private GameObject plantParticleEffectPrefab;
+    [SerializeField] private GameObject waterParticleEffectPrefab;
+    [SerializeField] private GameObject harvestParticleEffectPrefab;
+    [SerializeField, Min(0f)] private float actionParticleEffectHeightOffset = 0.02f;
+    [SerializeField, Min(0.1f)] private float actionParticleEffectFallbackLifetime = 4f;
+
     [Header("Optional Manual UI")]
     [SerializeField] private Button plowButton;
     [SerializeField] private Button waterButton;
@@ -118,6 +126,8 @@ public sealed class GardenGameManager : MonoBehaviour
         gardenPlayerMoveSpeed = Mathf.Max(0.1f, gardenPlayerMoveSpeed);
         gardenInteractionDistance = Mathf.Max(0.1f, gardenInteractionDistance);
         gardenPlayerBoundaryPadding = Mathf.Max(0f, gardenPlayerBoundaryPadding);
+        actionParticleEffectHeightOffset = Mathf.Max(0f, actionParticleEffectHeightOffset);
+        actionParticleEffectFallbackLifetime = Mathf.Max(0.1f, actionParticleEffectFallbackLifetime);
 
         GardenCropCatalogResolver.RegisterCatalog(cropCatalog);
         CreateFallbackMaterials();
@@ -547,12 +557,63 @@ public sealed class GardenGameManager : MonoBehaviour
         }
     }
 
-    private void PlayGardenPlayerDoingAnimation()
+    private void PlayGardenPlowFeedback(GardenPlotCell cell)
     {
-        if (gardenPlayerController != null)
+        gardenPlayerController?.PlayPlowingAnimation();
+        AudioManager.PlaySound(AudioCue.GardenPlow);
+        SpawnGardenActionEffect(cell, plowParticleEffectPrefab);
+    }
+
+    private void PlayGardenPlantFeedback(GardenPlotCell cell)
+    {
+        gardenPlayerController?.PlayPlantingAnimation();
+        AudioManager.PlaySound(AudioCue.GardenPlant);
+        SpawnGardenActionEffect(cell, plantParticleEffectPrefab);
+    }
+
+    private void PlayGardenWaterFeedback(GardenPlotCell cell)
+    {
+        gardenPlayerController?.PlayWateringAnimation();
+        AudioManager.PlaySound(AudioCue.GardenWater);
+        SpawnGardenActionEffect(cell, waterParticleEffectPrefab);
+    }
+
+    private void PlayGardenHarvestFeedback(GardenPlotCell cell)
+    {
+        gardenPlayerController?.PlayHarvestingAnimation();
+        AudioManager.PlaySound(AudioCue.GardenHarvest);
+        SpawnGardenActionEffect(cell, harvestParticleEffectPrefab);
+    }
+
+    private void SpawnGardenActionEffect(GardenPlotCell cell, GameObject particleEffectPrefab)
+    {
+        if (cell == null || particleEffectPrefab == null)
         {
-            gardenPlayerController.PlayDoingAnimation();
+            return;
         }
+
+        GameObject effect = Instantiate(
+            particleEffectPrefab,
+            cell.GetGroundSurfacePosition() +
+                (Vector3.up * actionParticleEffectHeightOffset),
+            Quaternion.identity,
+            transform);
+        Destroy(effect, CalculateGardenActionEffectLifetime(effect));
+    }
+
+    private float CalculateGardenActionEffectLifetime(GameObject effect)
+    {
+        float lifetime = actionParticleEffectFallbackLifetime;
+
+        foreach (ParticleSystem particleSystem in effect.GetComponentsInChildren<ParticleSystem>(true))
+        {
+            ParticleSystem.MainModule main = particleSystem.main;
+            float particleLifetime = main.startDelay.constantMax +
+                main.duration + main.startLifetime.constantMax;
+            lifetime = Mathf.Max(lifetime, particleLifetime);
+        }
+
+        return Mathf.Max(0.1f, lifetime);
     }
 
     private void TryPlow(GardenPlotCell cell, GardenPlotSaveData state)
@@ -566,7 +627,7 @@ public sealed class GardenGameManager : MonoBehaviour
         state.isPlowed = true;
         PersistPlotStates();
         RefreshCellVisual(cell);
-        PlayGardenPlayerDoingAnimation();
+        PlayGardenPlowFeedback(cell);
         SetStatus("Plot plowed. Select a seed to plant it.");
     }
 
@@ -599,7 +660,7 @@ public sealed class GardenGameManager : MonoBehaviour
         RefreshCellVisual(cell);
         RebuildDynamicUi();
         RefreshUi();
-        PlayGardenPlayerDoingAnimation();
+        PlayGardenPlantFeedback(cell);
         SetStatus($"{crop.DisplayName} planted. Water it with one water to start its timer.");
     }
 
@@ -627,7 +688,7 @@ public sealed class GardenGameManager : MonoBehaviour
         PersistPlotStates();
         RefreshCellVisual(cell);
         RefreshUi();
-        PlayGardenPlayerDoingAnimation();
+        PlayGardenWaterFeedback(cell);
         SetStatus("Water bar filled. The growth timer is now running.");
     }
 
@@ -655,7 +716,7 @@ public sealed class GardenGameManager : MonoBehaviour
         PersistPlotStates();
         RefreshCellVisual(cell);
         RefreshUi();
-        PlayGardenPlayerDoingAnimation();
+        PlayGardenHarvestFeedback(cell);
         SetStatus($"Harvested {harvestAmount} {cropName}.");
     }
 
@@ -1543,6 +1604,11 @@ public sealed class GardenPlotCell : MonoBehaviour
     public void Initialize(Vector2Int coordinate)
     {
         Coordinate = coordinate;
+    }
+
+    public Vector3 GetGroundSurfacePosition()
+    {
+        return transform.TransformPoint(Vector3.up * groundSurfaceHeight);
     }
 
     public void SetGroundVisual(GameObject visual, bool isPlowed)

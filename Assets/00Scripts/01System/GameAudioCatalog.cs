@@ -31,7 +31,12 @@ public enum AudioCue
     PlayerAnsweredIncorrectly,
     QuestionAppeared,
     QuestionCountdown,
-    GameFinished
+    GameFinished,
+
+    GardenPlow,
+    GardenWater,
+    GardenHarvest,
+    GardenPlant
 }
 
 [Serializable]

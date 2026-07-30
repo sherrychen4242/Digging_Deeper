@@ -4,6 +4,8 @@ using UnityEngine.UI;
 [DisallowMultipleComponent]
 public sealed class PauseMenuController : MonoBehaviour
 {
+    private static int openMenuCount;
+
     [Header("Panel")]
     [SerializeField] private GameObject pauseMenuPanel;
     [SerializeField] private Button openButton;
@@ -25,6 +27,7 @@ public sealed class PauseMenuController : MonoBehaviour
     private bool cursorVisibleBeforeOpening;
 
     public bool IsMenuOpen => isMenuOpen;
+    public static bool IsAnyMenuOpen => openMenuCount > 0;
 
     private void Awake()
     {
@@ -51,11 +54,17 @@ public sealed class PauseMenuController : MonoBehaviour
         {
             RestoreGameplayState();
             isMenuOpen = false;
+            openMenuCount = Mathf.Max(0, openMenuCount - 1);
         }
     }
 
     private void Update()
     {
+        if (isMenuOpen)
+        {
+            EnsureMenuCursorVisible();
+        }
+
         if (!allowKeyboardToggle || !Input.GetKeyDown(toggleKey))
         {
             return;
@@ -81,6 +90,7 @@ public sealed class PauseMenuController : MonoBehaviour
         }
 
         isMenuOpen = true;
+    openMenuCount++;
         timeScaleBeforeOpening = Time.timeScale;
         cursorLockModeBeforeOpening = Cursor.lockState;
         cursorVisibleBeforeOpening = Cursor.visible;
@@ -92,8 +102,7 @@ public sealed class PauseMenuController : MonoBehaviour
 
         pauseMenuPanel.SetActive(true);
         pauseMenuPanel.transform.SetAsLastSibling();
-        Cursor.lockState = CursorLockMode.None;
-        Cursor.visible = true;
+        EnsureMenuCursorVisible();
         RefreshVolumeControls();
     }
 
@@ -111,6 +120,7 @@ public sealed class PauseMenuController : MonoBehaviour
 
         RestoreGameplayState();
         isMenuOpen = false;
+        openMenuCount = Mathf.Max(0, openMenuCount - 1);
     }
 
     public void ToggleMenu()
@@ -232,9 +242,18 @@ public sealed class PauseMenuController : MonoBehaviour
         if (pauseGameplayWhenOpen)
         {
             Time.timeScale = timeScaleBeforeOpening;
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
+            return;
         }
 
         Cursor.lockState = cursorLockModeBeforeOpening;
         Cursor.visible = cursorVisibleBeforeOpening;
+    }
+
+    private static void EnsureMenuCursorVisible()
+    {
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
     }
 }

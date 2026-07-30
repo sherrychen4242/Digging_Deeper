@@ -113,3 +113,19 @@ MonoBehaviour:
     clip: {fileID: 8300000, guid: e9b22686246914e16b99cde68f4d9098, type: 3}
     volume: 1
     pitchVariation: 0
+  - cue: 25
+    clip: {fileID: 8300000, guid: 8ce85bf0fa4084255a901226fa9d7f47, type: 3}
+    volume: 0.5
+    pitchVariation: 0
+  - cue: 26
+    clip: {fileID: 8300000, guid: 25aa4d080721b455695c64a4bdc7d68f, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 27
+    clip: {fileID: 8300000, guid: b912ba5a2b8fb48929d8ae02797f958a, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 28
+    clip: {fileID: 8300000, guid: 923016da33d0e42318c5db181c1bab7f, type: 3}
+    volume: 1.5
+    pitchVariation: 0

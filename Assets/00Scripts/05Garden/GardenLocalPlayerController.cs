@@ -7,7 +7,10 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
     private const float Gravity = -20f;
     private const float GroundedVerticalVelocity = -2f;
     private static readonly int IsMovingHash = Animator.StringToHash("IsMoving");
-    private static readonly int IsDoingHash = Animator.StringToHash("IsDoing");
+    private static readonly int IsPlowingHash = Animator.StringToHash("IsPlowing");
+    private static readonly int IsWateringHash = Animator.StringToHash("IsWatering");
+    private static readonly int IsHarvestingHash = Animator.StringToHash("IsHarvesting");
+    private static readonly int IsPlantingHash = Animator.StringToHash("IsPlanting");
 
     [Header("Third-Person View")]
     [SerializeField] private Transform cameraPositionTransform;
@@ -21,8 +24,6 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
 
     [Header("Worm Animation")]
     [SerializeField] private Animator wormAnimator;
-    [SerializeField] private string doingAnimationStateName = "Base Layer.Bite Attack";
-    [SerializeField, Min(0.01f)] private float doingAnimationDuration = 0.65f;
 
     private CharacterController characterController;
     private Camera playerCamera;
@@ -33,10 +34,6 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
     private float cameraDistance;
     private float cameraPitch;
     private float cameraYaw;
-    private float doingAnimationEndTime;
-    private int doingAnimationStateHash;
-    private bool isDoingAnimation;
-    private bool isPlayingDoingState;
 
     public float InteractionDistance { get; private set; } = 3f;
 
@@ -48,10 +45,6 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
         maximumLookAngle = Mathf.Clamp(maximumLookAngle, 1f, 89f);
         initialLookPitch = Mathf.Clamp(initialLookPitch, -maximumLookAngle, maximumLookAngle);
         turnSpeed = Mathf.Max(1f, turnSpeed);
-        doingAnimationDuration = Mathf.Max(0.01f, doingAnimationDuration);
-        doingAnimationStateHash = string.IsNullOrWhiteSpace(doingAnimationStateName)
-            ? 0
-            : Animator.StringToHash(doingAnimationStateName);
 
         if (wormAnimator == null)
         {
@@ -59,7 +52,6 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
         }
 
         SetAnimatorBool(IsMovingHash, false);
-        SetAnimatorBool(IsDoingHash, false);
     }
 
     public void Configure(
@@ -96,32 +88,28 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
         UpdateCameraTransform();
     }
 
-    public void PlayDoingAnimation()
+    public void PlayPlowingAnimation()
     {
-        if (wormAnimator == null)
-        {
-            return;
-        }
+        PlayActionAnimation(IsPlowingHash);
+    }
 
-        isDoingAnimation = true;
-        SetAnimatorBool(IsDoingHash, true);
+    public void PlayWateringAnimation()
+    {
+        PlayActionAnimation(IsWateringHash);
+    }
 
-        isPlayingDoingState = doingAnimationStateHash != 0 &&
-            wormAnimator.HasState(0, doingAnimationStateHash);
+    public void PlayHarvestingAnimation()
+    {
+        PlayActionAnimation(IsHarvestingHash);
+    }
 
-        if (isPlayingDoingState)
-        {
-            wormAnimator.Play(doingAnimationStateHash, 0, 0f);
-            return;
-        }
-
-        doingAnimationEndTime = Time.time + doingAnimationDuration;
+    public void PlayPlantingAnimation()
+    {
+        PlayActionAnimation(IsPlantingHash);
     }
 
     private void Update()
     {
-        UpdateDoingAnimation();
-
         if (characterController == null)
         {
             SetAnimatorBool(IsMovingHash, false);
@@ -188,31 +176,18 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
         cameraPitch = Mathf.Clamp(cameraPitch - pitch, -maximumLookAngle, maximumLookAngle);
     }
 
-    private void UpdateDoingAnimation()
+    private void PlayActionAnimation(int triggerHash)
     {
-        if (!isDoingAnimation)
+        if (wormAnimator == null)
         {
             return;
         }
 
-        if (isPlayingDoingState)
-        {
-            AnimatorStateInfo currentState = wormAnimator.GetCurrentAnimatorStateInfo(0);
-
-            if (currentState.fullPathHash != doingAnimationStateHash ||
-                currentState.normalizedTime < 1f)
-            {
-                return;
-            }
-        }
-        else if (Time.time < doingAnimationEndTime)
-        {
-            return;
-        }
-
-        isDoingAnimation = false;
-        isPlayingDoingState = false;
-        SetAnimatorBool(IsDoingHash, false);
+        wormAnimator.ResetTrigger(IsPlowingHash);
+        wormAnimator.ResetTrigger(IsWateringHash);
+        wormAnimator.ResetTrigger(IsHarvestingHash);
+        wormAnimator.ResetTrigger(IsPlantingHash);
+        wormAnimator.SetTrigger(triggerHash);
     }
 
     private void ClampToGardenBounds()
