@@ -1,0 +1,115 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5bc32108a7d514580be00f20c79b700d, type: 3}
+  m_Name: GameAudioCatalog
+  m_EditorClassIdentifier: Assembly-CSharp::GameAudioCatalog
+  audioCues:
+  - cue: 0
+    clip: {fileID: 0}
+    volume: 0
+    pitchVariation: 0
+  - cue: 1
+    clip: {fileID: 8300000, guid: be26e3002423d439294261f264fdbc7e, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 2
+    clip: {fileID: 8300000, guid: 2932b922432d94047b63f84711b0b421, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 3
+    clip: {fileID: 8300000, guid: 8f298fe1be5d74658839a4b462aa62d4, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 4
+    clip: {fileID: 8300000, guid: d4e313fffc9c24f499f3ad1354260d79, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 5
+    clip: {fileID: 8300000, guid: bb5b727ac50a04484927ce67e7533baa, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 6
+    clip: {fileID: 8300000, guid: 00ab03cee2e0647c3b8abe39385174c1, type: 3}
+    volume: 1
+    pitchVariation: 0.5
+  - cue: 7
+    clip: {fileID: 8300000, guid: 640dd0508dcb049048cecca4311ba4e1, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 8
+    clip: {fileID: 8300000, guid: ab5186e1d2f7d4c44aecca1bb7c7e590, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 9
+    clip: {fileID: 8300000, guid: 0f2e677cc0c4340178f3a30d37758c99, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 10
+    clip: {fileID: 8300000, guid: 9e95fab6c0d0e4fc9bb09615d47b0621, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 11
+    clip: {fileID: 8300000, guid: 3d527ba79c22e4283b7e5fbe965c4094, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 12
+    clip: {fileID: 8300000, guid: 7b0704da738ae440d85620b87b46e8e0, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 13
+    clip: {fileID: 8300000, guid: d89424d3ddc384832bd7bbb9cfedb383, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 14
+    clip: {fileID: 8300000, guid: e0c1360c3793b4d0195c092051e8cc6c, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 15
+    clip: {fileID: 8300000, guid: 6d2c3c2d32f4e4b7f8ca817f31c293cd, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 16
+    clip: {fileID: 8300000, guid: 05dac002cf6a24488a9b19449d5d0f71, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 17
+    clip: {fileID: 8300000, guid: 6d5ed12c6a1604e55a72af06f93312e0, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 18
+    clip: {fileID: 8300000, guid: c74fb4a9740f94622a66c392a78b9ce2, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 19
+    clip: {fileID: 8300000, guid: 2cdd35ee59f47458c822916d4ec0cc35, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 20
+    clip: {fileID: 8300000, guid: 46f59a6e738cb46908ef3db19dfe3006, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 21
+    clip: {fileID: 8300000, guid: 49c26d0c28e3c4b96928550726f5f3e1, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 22
+    clip: {fileID: 8300000, guid: 62836b3a4f4834a25a00e9aad83f51b9, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 23
+    clip: {fileID: 8300000, guid: 5a4d3810cc3b4436db03f07bb8fe735f, type: 3}
+    volume: 1
+    pitchVariation: 0
+  - cue: 24
+    clip: {fileID: 8300000, guid: e9b22686246914e16b99cde68f4d9098, type: 3}
+    volume: 1
+    pitchVariation: 0

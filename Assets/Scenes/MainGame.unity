@@ -4524,6 +4524,7 @@ MonoBehaviour:
   - {fileID: 2035466287}
   - {fileID: 504945550}
   - {fileID: 856435083}
+  countdownSoundStartSeconds: 5
 --- !u!1 &792955167
 GameObject:
   m_ObjectHideFlags: 0

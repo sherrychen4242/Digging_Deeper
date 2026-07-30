@@ -241,6 +241,7 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
         }
 
         Health = Mathf.Max(0, Health - amount);
+        PlaySoundForOwnerOnMaster(AudioCue.WormGotHit);
 
         if (Health == 0)
         {
@@ -280,6 +281,25 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
         if (controller != null)
         {
             controller.PlayAttackingAnimationOnMaster(animationDuration);
+        }
+    }
+
+    public void PlaySoundForOwnerOnMaster(AudioCue cue)
+    {
+        if (!PhotonNetwork.IsMasterClient || cue == AudioCue.None)
+        {
+            return;
+        }
+
+        if (PhotonNetwork.InRoom)
+        {
+            photonView.RPC(nameof(PlaySoundForOwner), RpcTarget.All, (int)cue);
+            return;
+        }
+
+        if (photonView.IsMine)
+        {
+            AudioManager.PlaySound(cue);
         }
     }
 
@@ -657,6 +677,7 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
 
         isRespawning = true;
         respawnRequested = true;
+    PlaySoundForOwnerOnMaster(AudioCue.PlayerWormDie);
         photonView.RPC(nameof(ApplyDeathState), RpcTarget.All, true);
 
         NetworkPlayerController controller = GetComponent<NetworkPlayerController>();
@@ -725,7 +746,22 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
         }
 
         respawnRequested = false;
+
+        if (photonView.IsMine)
+        {
+            AudioManager.PlaySound(AudioCue.PlayerWormRespawned);
+        }
+
         NotifyStatsChanged();
+    }
+
+    [PunRPC]
+    private void PlaySoundForOwner(int cueValue)
+    {
+        if (photonView.IsMine)
+        {
+            AudioManager.PlaySound((AudioCue)cueValue);
+        }
     }
 
     private void NotifyStatsChanged()

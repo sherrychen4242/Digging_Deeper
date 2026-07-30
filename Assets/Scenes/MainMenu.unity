@@ -7742,6 +7742,66 @@ RectTransform:
   m_AnchoredPosition: {x: 0, y: 0}
   m_SizeDelta: {x: 800, y: 200}
   m_Pivot: {x: 0.5, y: 0.5}
+--- !u!1 &805943068
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 805943070}
+  - component: {fileID: 805943069}
+  m_Layer: 0
+  m_Name: AudioManager
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &805943069
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 805943068}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4d550364140a544d59cdd8e621feb78f, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::AudioManager
+  audioCatalog: {fileID: 11400000, guid: a54e1dc29ec404ac496c070000047962, type: 2}
+  sceneMusicCues:
+  - sceneName: MainMenu
+    musicCue: 1
+  - sceneName: MainGame
+    musicCue: 2
+  - sceneName: Garden
+    musicCue: 3
+  musicSource: {fileID: 0}
+  soundEffectSources: []
+  loopingSoundEffectSource: {fileID: 0}
+  fallbackSoundEffectSourceCount: 8
+  playUiInteractionSounds: 1
+  uiListenerRefreshInterval: 0.5
+  defaultMusicVolume: 1
+  defaultSoundEffectsVolume: 1
+--- !u!4 &805943070
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 805943068}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &832575517
 GameObject:
   m_ObjectHideFlags: 0
@@ -19754,3 +19814,4 @@ SceneRoots:
   - {fileID: 1562909596}
   - {fileID: 1087423123}
   - {fileID: 414584186}
+  - {fileID: 805943070}

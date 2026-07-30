@@ -50,6 +50,12 @@ public sealed class VoxelInteractor : MonoBehaviourPun
 
         ProceduralVoxelWorld world = ProceduralVoxelWorld.Instance;
 
+        if (Time.timeScale <= Mathf.Epsilon)
+        {
+            SetTarget(false, default, default, world);
+            return;
+        }
+
         if (playerStats != null && !playerStats.IsAlive)
         {
             SetTarget(false, default, default, world);

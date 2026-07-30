@@ -38,6 +38,7 @@ public static class GameplayEventCodes
     public const byte SpawnEarthDebrisProjectile = 116;
     public const byte RemoveEarthDebrisProjectile = 117;
     public const byte MonsterDestroyed = 118;
+    public const byte PlayWorldSound = 119;
 }
 
 public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCallback
@@ -377,6 +378,25 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             SendOptions.SendReliable);
     }
 
+    public void PlayWorldSoundOnMaster(AudioCue cue)
+    {
+        if (!PhotonNetwork.IsMasterClient || cue == AudioCue.None)
+        {
+            return;
+        }
+
+        AudioManager.PlaySound(cue);
+
+        if (PhotonNetwork.InRoom)
+        {
+            PhotonNetwork.RaiseEvent(
+                GameplayEventCodes.PlayWorldSound,
+                (int)cue,
+                new RaiseEventOptions { Receivers = ReceiverGroup.Others },
+                SendOptions.SendReliable);
+        }
+    }
+
     public void SendMonsterState(
         int monsterId,
         Vector3 position,
@@ -551,6 +571,13 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
                 break;
             case GameplayEventCodes.MonsterDestroyed:
                 HandleMonsterDestroyed(photonEvent.CustomData);
+                break;
+            case GameplayEventCodes.PlayWorldSound:
+                if (photonEvent.CustomData is int cueValue)
+                {
+                    AudioManager.PlaySound((AudioCue)cueValue);
+                }
+
                 break;
             case GameplayEventCodes.MatchFinished:
                 HandleMatchFinished(photonEvent.CustomData);
@@ -791,6 +818,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         ApplyDestroyedVoxel(voxelPosition);
         playerStats.RecordCubeDestroyedOnMaster();
         playerStats.PlayDiggingAnimationOnMaster();
+        playerStats.PlaySoundForOwnerOnMaster(AudioCue.WormDigging);
 
         PhotonNetwork.RaiseEvent(
             GameplayEventCodes.VoxelDestroyed,
@@ -984,6 +1012,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         nextEarthDebrisShotTimeByActor[actorNumber] =
             currentTime + earthDebrisShotCooldown;
         playerStats.PlayAttackingAnimationOnMaster(earthDebrisShotCooldown);
+        playerStats.PlaySoundForOwnerOnMaster(AudioCue.WormShooting);
 
         int projectileId = ++nextEarthDebrisProjectileId;
         Vector3 normalizedDirection = direction.normalized;
@@ -1040,14 +1069,17 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         if (reward.Content == VoxelContent.Water)
         {
             playerStats.AddWaterOnMaster(reward.Amount);
+            playerStats.PlaySoundForOwnerOnMaster(AudioCue.WormPickupWater);
         }
         else if (reward.Content == VoxelContent.Crystals)
         {
             playerStats.AddCrystalsOnMaster(reward.Amount);
+            playerStats.PlaySoundForOwnerOnMaster(AudioCue.WormPickupCrystal);
         }
         else if (reward.Content == VoxelContent.EarthDebris)
         {
             playerStats.AddEarthDebrisOnMaster(reward.Amount);
+            playerStats.PlaySoundForOwnerOnMaster(AudioCue.WormPickupEarthDebris);
         }
 
         RemoveReward(rewardId);
@@ -1665,6 +1697,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         }
 
         isMatchFinished = true;
+    AudioManager.PlaySound(AudioCue.GameFinished);
         MatchSummaryOverlay.Show(summary);
     }
 
@@ -2418,6 +2451,7 @@ public sealed class WorldMonster : MonoBehaviour
 
         hitSequence++;
         TriggerHitAnimation();
+        world.PlayWorldSoundOnMaster(AudioCue.EnemyGotHit);
         SendState(true);
     }
 
@@ -2432,6 +2466,11 @@ public sealed class WorldMonster : MonoBehaviour
         currentHealth = 0;
         isJumping = false;
         ClearSurfacePath();
+
+        if (PhotonNetwork.IsMasterClient)
+        {
+            world.PlayWorldSoundOnMaster(AudioCue.EnemyDie);
+        }
 
         SetRunningAnimation(false);
         TriggerDeathAnimation();
@@ -2526,6 +2565,7 @@ public sealed class WorldMonster : MonoBehaviour
                 nextAttackTime = Time.time + definition.AttackCooldown;
                 attackSequence++;
                 TriggerAttackAnimation();
+                world.PlayWorldSoundOnMaster(AudioCue.EnemyAttack);
                 SendState(true);
             }
 
@@ -2633,6 +2673,7 @@ public sealed class WorldMonster : MonoBehaviour
         nextJumpTime = Time.time + definition.JumpCooldown;
         ClearSurfacePath();
         SetRunningAnimation(false);
+        world.PlayWorldSoundOnMaster(AudioCue.EnemyJump);
         return true;
     }
 

@@ -14,6 +14,9 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
     [SerializeField] private Button[] optionButtons = new Button[4];
     [SerializeField] private TMP_Text[] optionLabels = new TMP_Text[4];
 
+    [Header("Audio")]
+    [SerializeField, Min(0)] private int countdownSoundStartSeconds = 5;
+
     private QuestionBankService questionBank;
     private QuestionRoundManager roundManager;
     private int displayedQuestionIndex = -1;
@@ -21,6 +24,7 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
     private bool isWaitingToCloseAfterAnswer;
     private bool hasClosedQuestionAfterAnswer;
     private float hideQuestionPanelAtTime;
+    private int lastCountdownSoundSecond = -1;
 
     private void Start()
     {
@@ -68,6 +72,8 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
         {
             countdownText.text = $"{roundManager.GetRemainingSeconds()} seconds";
         }
+
+        PlayCountdownSound(roundManager.GetRemainingSeconds());
     }
 
     private void OnDestroy()
@@ -178,6 +184,9 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
 
     private void HandleAnswerResolved(bool isCorrect, int energyReward)
     {
+        AudioManager.PlaySound(
+            isCorrect ? AudioCue.PlayerAnsweredCorrectly : AudioCue.PlayerAnsweredIncorrectly);
+
         if (feedbackText != null)
         {
             feedbackText.text = isCorrect
@@ -252,8 +261,10 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
 
         isWaitingToCloseAfterAnswer = false;
         hasClosedQuestionAfterAnswer = false;
+        lastCountdownSoundSecond = -1;
         SetOptionButtonsInteractable(!roundManager.HasSubmittedLocalAnswer);
         SetPanelVisible(true);
+        AudioManager.PlaySound(AudioCue.QuestionAppeared);
     }
 
     private void SetPanelVisible(bool isVisible)
@@ -273,6 +284,26 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
         {
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
+        }
+
+        if (!isVisible)
+        {
+            lastCountdownSoundSecond = -1;
+        }
+    }
+
+    private void PlayCountdownSound(int remainingSeconds)
+    {
+        if (remainingSeconds == lastCountdownSoundSecond)
+        {
+            return;
+        }
+
+        lastCountdownSoundSecond = remainingSeconds;
+
+        if (remainingSeconds > 0 && remainingSeconds <= countdownSoundStartSeconds)
+        {
+            AudioManager.PlaySound(AudioCue.QuestionCountdown);
         }
     }
 

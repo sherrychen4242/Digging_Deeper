@@ -185,6 +185,12 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
             return;
         }
 
+        if (Time.timeScale <= Mathf.Epsilon)
+        {
+            SetMovingAnimation(false);
+            return;
+        }
+
         if (playerStats != null && !playerStats.IsAlive)
         {
             SetMovingAnimation(false);
@@ -271,6 +277,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         {
             verticalVelocity = Mathf.Sqrt(jumpHeight * -2f * gravity);
             jumpsUsed++;
+            AudioManager.PlaySound(AudioCue.WormJump);
         }
 
         verticalVelocity += gravity * Time.deltaTime;
@@ -374,6 +381,11 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         SetAnimatorLayerWeight(deathAnimationLayer, isDead ? 1f : 0f);
         SetAnimatorBool(IsDeadHash, isDead);
 
+        if (isDead && photonView.IsMine)
+        {
+            AudioManager.StopLoopingSound(AudioCue.WormMovement);
+        }
+
         if (!isDead)
         {
             ResetAnimatorToIdle();
@@ -392,6 +404,11 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
     public void SetQuestionInputBlocked(bool isBlocked)
     {
         isQuestionInputBlocked = isBlocked;
+
+        if (isBlocked)
+        {
+            SetMovingAnimation(false);
+        }
     }
 
     [PunRPC]
@@ -457,6 +474,11 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         }
 
         ApplyMovingAnimation(isMoving);
+
+        if (photonView.IsMine)
+        {
+            AudioManager.SetLoopingSound(AudioCue.WormMovement, isMoving);
+        }
 
         if (PhotonNetwork.InRoom)
         {
@@ -710,5 +732,13 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         }
 
         return angle;
+    }
+
+    private void OnDestroy()
+    {
+        if (photonView != null && photonView.IsMine)
+        {
+            AudioManager.StopLoopingSound(AudioCue.WormMovement);
+        }
     }
 }
