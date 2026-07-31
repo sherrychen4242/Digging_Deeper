@@ -135,21 +135,21 @@ public static class GardenCropCatalogResolver
                 "carrot",
                 "Carrot",
                 10,
-                5f,
+                0.01f,
                 new Color(1f, 0.36f, 0.05f),
                 GardenMovementSpeedEffect.CreateRuntime(1.2f)),
             GardenCropDefinition.CreateRuntimeFallback(
                 "corn",
                 "Corn",
                 25,
-                12f,
+                0.02f,
                 new Color(1f, 0.82f, 0.12f),
                 GardenDigRangeEffect.CreateRuntime(1.5f)),
             GardenCropDefinition.CreateRuntimeFallback(
                 "lettuce",
                 "Lettuce",
                 15,
-                1f,
+                0.01f,
                 new Color(0.23f, 0.78f, 0.28f),
                 GardenHealthRegenerationEffect.CreateRuntime(0.01f, 10f))
         };
