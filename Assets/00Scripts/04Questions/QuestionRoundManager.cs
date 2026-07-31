@@ -32,7 +32,7 @@ public sealed class QuestionRoundManager : MonoBehaviourPunCallbacks, IOnEventCa
         HasActiveQuestion && !IsCurrentQuestionExpired;
     public bool ShouldShowQuestionForLocalPlayer =>
         IsQuestionPresentationInProgress &&
-        !PhotonNetwork.IsMasterClient &&
+        (!PhotonNetwork.IsMasterClient || IsAutomaticPresentationEnabled) &&
         (CurrentTargetActorNumber == 0 ||
             (PhotonNetwork.LocalPlayer != null &&
              CurrentTargetActorNumber == PhotonNetwork.LocalPlayer.ActorNumber));
@@ -405,7 +405,8 @@ public sealed class QuestionRoundManager : MonoBehaviourPunCallbacks, IOnEventCa
 
     private bool CanActorAnswer(int actorNumber)
     {
-        if (PhotonNetwork.LocalPlayer != null && actorNumber == PhotonNetwork.LocalPlayer.ActorNumber)
+        if (PhotonNetwork.LocalPlayer != null && actorNumber == PhotonNetwork.LocalPlayer.ActorNumber &&
+            !IsAutomaticPresentationEnabled)
         {
             return false;
         }

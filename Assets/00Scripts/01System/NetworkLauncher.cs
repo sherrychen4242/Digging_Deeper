@@ -540,6 +540,14 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         LoadQuestionWorkbook(workbookPath);
     }
 
+    public void RefreshRoomQuestionBankUi()
+    {
+        if (PhotonNetwork.InRoom)
+        {
+            RefreshRoomUI();
+        }
+    }
+
     public void LeaveRoom()
     {
         if (!PhotonNetwork.InRoom)
@@ -691,9 +699,12 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
             }
         }
 
+        string sourcePrefix = QuestionBankService.IsUsingEmbeddedQuestionBank
+            ? "Embedded bank: "
+            : string.Empty;
         SetQuestionWorkbookStatus(questionsWithoutAnswerKeys == 0
-            ? $"{questionBank.Questions.Count} questions loaded."
-            : $"{questionBank.Questions.Count} questions loaded; {questionsWithoutAnswerKeys} answer key(s) remain.");
+            ? $"{sourcePrefix}{questionBank.Questions.Count} questions loaded."
+            : $"{sourcePrefix}{questionBank.Questions.Count} questions loaded; {questionsWithoutAnswerKeys} answer key(s) remain.");
     }
 
     private void SetQuestionWorkbookStatus(string status)

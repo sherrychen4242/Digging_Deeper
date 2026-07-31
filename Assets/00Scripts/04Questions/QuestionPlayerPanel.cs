@@ -79,6 +79,7 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
 
     private void OnDestroy()
     {
+        AudioManager.StopInterruptibleSound(AudioCue.QuestionCountdown);
         SetLocalGameplayInputBlocked(false);
         UnbindEvents();
     }
@@ -290,6 +291,7 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
 
         if (!isVisible)
         {
+            AudioManager.StopInterruptibleSound(AudioCue.QuestionCountdown);
             lastCountdownSoundSecond = -1;
         }
     }
@@ -305,7 +307,7 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
 
         if (remainingSeconds > 0 && remainingSeconds <= countdownSoundStartSeconds)
         {
-            AudioManager.PlaySound(AudioCue.QuestionCountdown);
+            AudioManager.PlayInterruptibleSound(AudioCue.QuestionCountdown);
         }
     }
 

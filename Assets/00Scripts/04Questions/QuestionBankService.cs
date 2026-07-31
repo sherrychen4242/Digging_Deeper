@@ -21,10 +21,32 @@ public sealed class QuizQuestion
         CorrectOptionIndex >= 0 && CorrectOptionIndex < Options.Length;
 }
 
+public enum EmbeddedQuestionCategory
+{
+    Health,
+    Animal,
+    Plants,
+    Human,
+    Psychology,
+    Physics,
+    Chemistry,
+    Art,
+    Game,
+    History,
+    Literature,
+    Music,
+    Weather,
+    Geography,
+    Movies
+}
+
 [DisallowMultipleComponent]
 public sealed class QuestionBankService : MonoBehaviourPunCallbacks, IOnEventCallback
 {
     private const int MaximumChunkLength = 12000;
+
+    public const string UseEmbeddedQuestionBankRoomPropertyKey = "UseEmbeddedQuestionBank";
+    public const string EmbeddedQuestionCategoriesRoomPropertyKey = "EmbeddedQuestionCategories";
 
     public static QuestionBankService Instance { get; private set; }
 
@@ -33,6 +55,20 @@ public sealed class QuestionBankService : MonoBehaviourPunCallbacks, IOnEventCal
     public IReadOnlyList<QuizQuestion> Questions => questions;
     public bool HasQuestions => questions.Count > 0;
     public bool HasCompleteAnswerKey => questions.All(question => question.HasCorrectOption);
+    public static bool IsUsingEmbeddedQuestionBank =>
+        PhotonNetwork.CurrentRoom != null &&
+        PhotonNetwork.CurrentRoom.CustomProperties.TryGetValue(
+            UseEmbeddedQuestionBankRoomPropertyKey,
+            out object value) &&
+        value is bool isUsingEmbeddedQuestionBank && isUsingEmbeddedQuestionBank;
+    public static string EmbeddedQuestionCategories =>
+        PhotonNetwork.CurrentRoom != null &&
+        PhotonNetwork.CurrentRoom.CustomProperties.TryGetValue(
+            EmbeddedQuestionCategoriesRoomPropertyKey,
+            out object value) &&
+        value is string categories
+            ? categories
+            : string.Empty;
 
     private readonly List<QuizQuestion> questions = new List<QuizQuestion>();
     private readonly Dictionary<int, QuestionBankAssembly> pendingBanks =
@@ -117,15 +153,8 @@ public sealed class QuestionBankService : MonoBehaviourPunCallbacks, IOnEventCal
                 return false;
             }
 
-            questions.Clear();
-            questions.AddRange(importedQuestions);
-            bankVersion++;
-            NotifyBankChanged();
-
-            if (PhotonNetwork.InRoom && PhotonNetwork.IsMasterClient)
-            {
-                SendBankToCurrentPlayers();
-            }
+            ReplaceQuestions(importedQuestions);
+            UpdateRoomQuestionBankSource(false, Array.Empty<EmbeddedQuestionCategory>());
 
             int questionsWithoutAnswerKeys = questions.Count(question => !question.HasCorrectOption);
             status = questionsWithoutAnswerKeys == 0
@@ -136,6 +165,68 @@ public sealed class QuestionBankService : MonoBehaviourPunCallbacks, IOnEventCal
         catch (Exception exception)
         {
             status = $"Could not load questions: {exception.Message}";
+            return false;
+        }
+    }
+
+    public bool TryLoadEmbeddedWorkbook(
+        string path,
+        IEnumerable<EmbeddedQuestionCategory> selectedCategories,
+        out string status)
+    {
+        if (!PhotonNetwork.InRoom || !PhotonNetwork.IsMasterClient)
+        {
+            status = "Only the room host can load the embedded question bank.";
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            status = "The embedded question workbook path is empty.";
+            return false;
+        }
+
+        HashSet<EmbeddedQuestionCategory> selectedCategorySet =
+            new HashSet<EmbeddedQuestionCategory>();
+
+        if (selectedCategories != null)
+        {
+            foreach (EmbeddedQuestionCategory category in selectedCategories)
+            {
+                selectedCategorySet.Add(category);
+            }
+        }
+
+        if (selectedCategorySet.Count == 0)
+        {
+            status = "Select at least one embedded question category.";
+            return false;
+        }
+
+        HashSet<string> selectedCategoryNames = new HashSet<string>(
+            selectedCategorySet.Select(category => category.ToString()),
+            StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            List<QuizQuestion> importedQuestions =
+                QuestionSpreadsheetReader.ReadEmbedded(path, selectedCategoryNames);
+
+            if (importedQuestions.Count == 0)
+            {
+                status = "No usable questions were found for the selected categories.";
+                return false;
+            }
+
+            ReplaceQuestions(importedQuestions);
+            UpdateRoomQuestionBankSource(true, selectedCategorySet);
+            status = $"Loaded {questions.Count} embedded questions from " +
+                $"{selectedCategorySet.Count} categor{(selectedCategorySet.Count == 1 ? "y" : "ies")}.";
+            return true;
+        }
+        catch (Exception exception)
+        {
+            status = $"Could not load embedded questions: {exception.Message}";
             return false;
         }
     }
@@ -312,6 +403,42 @@ public sealed class QuestionBankService : MonoBehaviourPunCallbacks, IOnEventCal
         NotifyBankChanged();
     }
 
+    private void ReplaceQuestions(List<QuizQuestion> importedQuestions)
+    {
+        questions.Clear();
+        questions.AddRange(importedQuestions);
+        bankVersion++;
+        NotifyBankChanged();
+
+        if (PhotonNetwork.InRoom && PhotonNetwork.IsMasterClient)
+        {
+            SendBankToCurrentPlayers();
+        }
+    }
+
+    private static void UpdateRoomQuestionBankSource(
+        bool isUsingEmbeddedQuestionBank,
+        IEnumerable<EmbeddedQuestionCategory> selectedCategories)
+    {
+        if (!PhotonNetwork.InRoom || !PhotonNetwork.IsMasterClient ||
+            PhotonNetwork.CurrentRoom == null)
+        {
+            return;
+        }
+
+        IEnumerable<string> categoryNames = selectedCategories == null
+            ? Enumerable.Empty<string>()
+            : selectedCategories
+                .OrderBy(category => category)
+                .Select(category => category.ToString());
+
+        PhotonNetwork.CurrentRoom.SetCustomProperties(new Hashtable
+        {
+            { UseEmbeddedQuestionBankRoomPropertyKey, isUsingEmbeddedQuestionBank },
+            { EmbeddedQuestionCategoriesRoomPropertyKey, string.Join(",", categoryNames) }
+        });
+    }
+
     private void NotifyBankChanged()
     {
         BankChanged?.Invoke(this);
@@ -333,6 +460,30 @@ public static class QuestionSpreadsheetReader
         {
             ".xlsx" => ReadXlsx(path),
             ".csv" => ReadCsv(path),
+            _ => throw new InvalidDataException("Only .xlsx and .csv question files are supported.")
+        };
+    }
+
+    internal static List<QuizQuestion> ReadEmbedded(
+        string path,
+        ISet<string> selectedCategoryNames)
+    {
+        if (!File.Exists(path))
+        {
+            throw new FileNotFoundException("The selected question file does not exist.", path);
+        }
+
+        if (selectedCategoryNames == null || selectedCategoryNames.Count == 0)
+        {
+            return new List<QuizQuestion>();
+        }
+
+        string extension = Path.GetExtension(path).ToLowerInvariant();
+
+        return extension switch
+        {
+            ".xlsx" => ReadEmbeddedXlsx(path, selectedCategoryNames),
+            ".csv" => ReadEmbeddedCsv(path, selectedCategoryNames),
             _ => throw new InvalidDataException("Only .xlsx and .csv question files are supported.")
         };
     }
@@ -381,6 +532,57 @@ public static class QuestionSpreadsheetReader
             }
 
             TryAddQuestion(values, importedQuestions);
+        }
+
+        return importedQuestions;
+    }
+
+    private static List<QuizQuestion> ReadEmbeddedXlsx(
+        string path,
+        ISet<string> selectedCategoryNames)
+    {
+        using FileStream fileStream = File.OpenRead(path);
+        using ZipArchive archive = new ZipArchive(fileStream, ZipArchiveMode.Read);
+
+        List<string> sharedStrings = ReadSharedStrings(archive);
+        ZipArchiveEntry worksheetEntry = archive.GetEntry("xl/worksheets/sheet1.xml") ??
+            archive.Entries.FirstOrDefault(entry =>
+                entry.FullName.StartsWith("xl/worksheets/", StringComparison.OrdinalIgnoreCase) &&
+                entry.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase));
+
+        if (worksheetEntry == null)
+        {
+            throw new InvalidDataException("The workbook does not contain a worksheet.");
+        }
+
+        using Stream worksheetStream = worksheetEntry.Open();
+        XDocument worksheetDocument = XDocument.Load(worksheetStream);
+        XNamespace spreadsheetNamespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        List<QuizQuestion> importedQuestions = new List<QuizQuestion>();
+        bool isFirstRow = true;
+
+        foreach (XElement row in worksheetDocument.Descendants(spreadsheetNamespace + "row"))
+        {
+            if (isFirstRow)
+            {
+                isFirstRow = false;
+                continue;
+            }
+
+            string[] values = new string[7];
+
+            foreach (XElement cell in row.Elements(spreadsheetNamespace + "c"))
+            {
+                string cellReference = cell.Attribute("r")?.Value;
+                int columnIndex = GetColumnIndex(cellReference);
+
+                if (columnIndex >= 0 && columnIndex < values.Length)
+                {
+                    values[columnIndex] = GetCellValue(cell, spreadsheetNamespace, sharedStrings);
+                }
+            }
+
+            TryAddEmbeddedQuestion(values, selectedCategoryNames, importedQuestions);
         }
 
         return importedQuestions;
@@ -450,6 +652,34 @@ public static class QuestionSpreadsheetReader
         return importedQuestions;
     }
 
+    private static List<QuizQuestion> ReadEmbeddedCsv(
+        string path,
+        ISet<string> selectedCategoryNames)
+    {
+        string[] rows = File.ReadAllLines(path);
+        List<QuizQuestion> importedQuestions = new List<QuizQuestion>();
+
+        for (int rowIndex = 1; rowIndex < rows.Length; rowIndex++)
+        {
+            List<string> values = ParseCsvRow(rows[rowIndex]);
+            string[] embeddedQuestionValues = new string[7];
+
+            for (int valueIndex = 0;
+                 valueIndex < embeddedQuestionValues.Length && valueIndex < values.Count;
+                 valueIndex++)
+            {
+                embeddedQuestionValues[valueIndex] = values[valueIndex];
+            }
+
+            TryAddEmbeddedQuestion(
+                embeddedQuestionValues,
+                selectedCategoryNames,
+                importedQuestions);
+        }
+
+        return importedQuestions;
+    }
+
     private static List<string> ParseCsvRow(string row)
     {
         List<string> values = new List<string>();
@@ -512,6 +742,22 @@ public static class QuestionSpreadsheetReader
             Options = options,
             CorrectOptionIndex = ParseCorrectOption(values.Length > 5 ? values[5] : null, options)
         });
+    }
+
+    private static void TryAddEmbeddedQuestion(
+        string[] values,
+        ISet<string> selectedCategoryNames,
+        List<QuizQuestion> destination)
+    {
+        if (values.Length < 7 || string.IsNullOrWhiteSpace(values[0]) ||
+            !selectedCategoryNames.Contains(values[0].Trim()))
+        {
+            return;
+        }
+
+        string[] questionValues = new string[6];
+        Array.Copy(values, 1, questionValues, 0, questionValues.Length);
+        TryAddQuestion(questionValues, destination);
     }
 
     private static int ParseCorrectOption(string value, string[] options)

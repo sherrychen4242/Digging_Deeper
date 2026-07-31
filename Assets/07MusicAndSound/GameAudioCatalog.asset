@@ -107,7 +107,7 @@ MonoBehaviour:
     pitchVariation: 0
   - cue: 23
     clip: {fileID: 8300000, guid: 5a4d3810cc3b4436db03f07bb8fe735f, type: 3}
-    volume: 1
+    volume: 0.2
     pitchVariation: 0
   - cue: 24
     clip: {fileID: 8300000, guid: e9b22686246914e16b99cde68f4d9098, type: 3}

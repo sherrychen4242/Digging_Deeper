@@ -27,6 +27,7 @@ public sealed class AudioManager : MonoBehaviour
     [Header("Sound Effects")]
     [SerializeField] private AudioSource[] soundEffectSources = new AudioSource[0];
     [SerializeField] private AudioSource loopingSoundEffectSource;
+    [SerializeField] private AudioSource interruptibleSoundEffectSource;
     [SerializeField, Min(1)] private int fallbackSoundEffectSourceCount = 8;
 
     [Header("UI Interaction Sounds")]
@@ -45,6 +46,7 @@ public sealed class AudioManager : MonoBehaviour
     private float nextUiListenerRefreshTime;
     private AudioCue activeMusicCue = AudioCue.None;
     private AudioCue activeLoopingCue = AudioCue.None;
+    private AudioCue activeInterruptibleCue = AudioCue.None;
 
     public float MusicVolume => musicVolume;
     public float SoundEffectsVolume => soundEffectsVolume;
@@ -62,6 +64,16 @@ public sealed class AudioManager : MonoBehaviour
     public static void StopLoopingSound(AudioCue cue)
     {
         Instance?.StopLoopingSoundInternal(cue);
+    }
+
+    public static void PlayInterruptibleSound(AudioCue cue)
+    {
+        Instance?.PlayInterruptibleSoundInternal(cue);
+    }
+
+    public static void StopInterruptibleSound(AudioCue cue)
+    {
+        Instance?.StopInterruptibleSoundInternal(cue);
     }
 
     private void Awake()
@@ -261,6 +273,36 @@ public sealed class AudioManager : MonoBehaviour
         activeLoopingCue = AudioCue.None;
     }
 
+    private void PlayInterruptibleSoundInternal(AudioCue cue)
+    {
+        if (!TryGetCue(cue, out AudioCueEntry entry) || entry.Clip == null ||
+            interruptibleSoundEffectSource == null)
+        {
+            return;
+        }
+
+        interruptibleSoundEffectSource.Stop();
+        interruptibleSoundEffectSource.clip = entry.Clip;
+        interruptibleSoundEffectSource.loop = false;
+        interruptibleSoundEffectSource.pitch =
+            1f + Random.Range(-entry.PitchVariation, entry.PitchVariation);
+        interruptibleSoundEffectSource.volume = soundEffectsVolume * entry.Volume;
+        interruptibleSoundEffectSource.Play();
+        activeInterruptibleCue = cue;
+    }
+
+    private void StopInterruptibleSoundInternal(AudioCue cue)
+    {
+        if (interruptibleSoundEffectSource == null || activeInterruptibleCue != cue)
+        {
+            return;
+        }
+
+        interruptibleSoundEffectSource.Stop();
+        interruptibleSoundEffectSource.clip = null;
+        activeInterruptibleCue = AudioCue.None;
+    }
+
     private void EnsureAudioSources()
     {
         if (musicSource == null)
@@ -273,13 +315,22 @@ public sealed class AudioManager : MonoBehaviour
             loopingSoundEffectSource = CreateAudioSource("Looping Sound Effect Source");
         }
 
+        if (interruptibleSoundEffectSource == null ||
+            interruptibleSoundEffectSource == musicSource ||
+            interruptibleSoundEffectSource == loopingSoundEffectSource)
+        {
+            interruptibleSoundEffectSource =
+                CreateAudioSource("Interruptible Sound Effect Source");
+        }
+
         List<AudioSource> validSoundEffectSources = new List<AudioSource>();
 
         if (soundEffectSources != null)
         {
             foreach (AudioSource source in soundEffectSources)
             {
-                if (source != null && source != musicSource && source != loopingSoundEffectSource)
+                if (source != null && source != musicSource && source != loopingSoundEffectSource &&
+                    source != interruptibleSoundEffectSource)
                 {
                     validSoundEffectSources.Add(source);
                 }
@@ -298,6 +349,7 @@ public sealed class AudioManager : MonoBehaviour
 
         ConfigureSource(musicSource);
         ConfigureSource(loopingSoundEffectSource);
+    ConfigureSource(interruptibleSoundEffectSource);
 
         foreach (AudioSource source in soundEffectSources)
         {
@@ -371,6 +423,12 @@ public sealed class AudioManager : MonoBehaviour
         {
             loopingSoundEffectSource.volume =
                 soundEffectsVolume * GetCueVolume(activeLoopingCue);
+        }
+
+        if (interruptibleSoundEffectSource != null)
+        {
+            interruptibleSoundEffectSource.volume =
+                soundEffectsVolume * GetCueVolume(activeInterruptibleCue);
         }
 
         if (soundEffectSources == null)

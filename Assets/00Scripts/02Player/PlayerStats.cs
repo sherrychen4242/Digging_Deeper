@@ -28,7 +28,8 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
     public int MonstersDestroyedThisMatch { get; private set; }
     public bool IsAlive => !isRespawning && (HasUnlimitedResources || Health > 0);
     public bool HasUnlimitedResources =>
-        photonView.Owner != null && photonView.Owner.IsMasterClient;
+        photonView.Owner != null && photonView.Owner.IsMasterClient &&
+        !QuestionRoundManager.IsAutomaticPresentationEnabled;
 
     private bool isInitialized;
     private bool respawnRequested;
