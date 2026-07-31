@@ -128,6 +128,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     public float MonsterAttackInterval => monsterAttackInterval;
     public int MonsterDamage => monsterDamage;
     public bool IsGenerated { get; private set; }
+    public bool ResourceGrantShortcutsEnabled => resourceGrantShortcutsEnabled;
 
     private GameObject[] earthVoxelObjects;
     private readonly HashSet<int> destroyedVoxelIds = new HashSet<int>();
@@ -151,6 +152,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     private bool isMatchFinished;
     private bool isSpiderSurfaceNavigationReady;
     private int surfaceNavigationVersion;
+    private bool resourceGrantShortcutsEnabled;
 
     private struct RewardState
     {
@@ -179,6 +181,11 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         InitializeForCurrentRoom();
     }
 
+    public void SetResourceGrantShortcutsEnabled(bool isEnabled)
+    {
+        resourceGrantShortcutsEnabled = isEnabled;
+    }
+
     private void Update()
     {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -193,6 +200,21 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             RequestMagicOrbAtWorldOrigin();
         }
 #endif
+
+        if (resourceGrantShortcutsEnabled && Input.GetKeyDown(KeyCode.N))
+        {
+            PlayerStats.LocalPlayer?.RequestResourceGrantForTesting(100, 0, 0);
+        }
+
+        if (resourceGrantShortcutsEnabled && Input.GetKeyDown(KeyCode.M))
+        {
+            PlayerStats.LocalPlayer?.RequestResourceGrantForTesting(0, 10, 0);
+        }
+
+        if (resourceGrantShortcutsEnabled && Input.GetKeyDown(KeyCode.B))
+        {
+            PlayerStats.LocalPlayer?.RequestResourceGrantForTesting(0, 0, 500);
+        }
     }
 
     private void OnDestroy()

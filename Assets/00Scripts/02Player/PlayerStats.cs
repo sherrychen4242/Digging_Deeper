@@ -337,6 +337,33 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
         photonView.RPC(nameof(RequestUseWaterOnMaster), RpcTarget.MasterClient);
     }
 
+    public void RequestResourceGrantForTesting(int crystals, int water, int energy)
+    {
+        if (!photonView.IsMine || !PhotonNetwork.InRoom ||
+            (crystals <= 0 && water <= 0 && energy <= 0))
+        {
+            return;
+        }
+
+        if (!AreResourceGrantShortcutsEnabled())
+        {
+            return;
+        }
+
+        if (PhotonNetwork.IsMasterClient)
+        {
+            GrantResourcesOnMaster(crystals, water, energy);
+            return;
+        }
+
+        photonView.RPC(
+            nameof(RequestResourceGrantForTestingOnMaster),
+            RpcTarget.MasterClient,
+            crystals,
+            water,
+            energy);
+    }
+
     public void RecordQuestionAnsweredOnMaster()
     {
         if (!PhotonNetwork.IsMasterClient || HasUnlimitedResources)
@@ -538,6 +565,27 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
     }
 
     [PunRPC]
+    private void RequestResourceGrantForTestingOnMaster(
+        int crystals,
+        int water,
+        int energy,
+        PhotonMessageInfo info)
+    {
+        if (!PhotonNetwork.IsMasterClient || photonView.Owner == null || info.Sender == null ||
+            info.Sender.ActorNumber != photonView.Owner.ActorNumber)
+        {
+            return;
+        }
+
+        if (!AreResourceGrantShortcutsEnabled())
+        {
+            return;
+        }
+
+        GrantResourcesOnMaster(crystals, water, energy);
+    }
+
+    [PunRPC]
     private void RequestQuestionAnswerImmunityOnMaster(PhotonMessageInfo info)
     {
         if (!PhotonNetwork.IsMasterClient || photonView.Owner == null || info.Sender == null ||
@@ -589,6 +637,27 @@ public sealed class PlayerStats : MonoBehaviourPunCallbacks
         Water--;
         Health = Mathf.Min(StartingHealth, Health + WaterHealthRestoreAmount);
         BroadcastStats();
+    }
+
+    private void GrantResourcesOnMaster(int crystals, int water, int energy)
+    {
+        EnsureInitialized();
+
+        if (!PhotonNetwork.IsMasterClient || (crystals <= 0 && water <= 0 && energy <= 0))
+        {
+            return;
+        }
+
+        Crystals += Mathf.Max(0, crystals);
+        Water += Mathf.Max(0, water);
+        Energy += Mathf.Max(0, energy);
+        BroadcastStats();
+    }
+
+    private static bool AreResourceGrantShortcutsEnabled()
+    {
+        return ProceduralVoxelWorld.Instance != null &&
+            ProceduralVoxelWorld.Instance.ResourceGrantShortcutsEnabled;
     }
 
     private void ActivateQuestionAnswerImmunityOnMaster()

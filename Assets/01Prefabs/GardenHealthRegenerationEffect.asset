@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: GardenHealthRegenerationEffect
   m_EditorClassIdentifier: Assembly-CSharp::GardenHealthRegenerationEffect
   maximumHealthPercentPerTick: 0.01
-  tickIntervalSeconds: 10
+  tickIntervalSeconds: 5

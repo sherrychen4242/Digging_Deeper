@@ -15,9 +15,9 @@ MonoBehaviour:
   cropId: lettuce
   displayName: Lettuce
   seedCost: 15
-  growthDurationHours: 1
+  growthDurationHours: 0.01
   harvestAmount: 1
-  plantPrefab: {fileID: 0}
+  plantPrefab: {fileID: 8063675697525828219, guid: e8b87511118bfe34db9f58498f4ce479, type: 3}
   placeholderColor: {r: 0, g: 1, b: 0, a: 1}
   sessionEffects:
   - {fileID: 11400000, guid: a7a45007b5436433ba27112de58ba7cf, type: 2}

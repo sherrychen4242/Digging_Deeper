@@ -12,4 +12,4 @@ MonoBehaviour:
   m_Script: {fileID: 0}
   m_Name: GardenMovementSpeedEffect
   m_EditorClassIdentifier: Assembly-CSharp::GardenMovementSpeedEffect
-  speedMultiplier: 1.2
+  speedMultiplier: 1.5

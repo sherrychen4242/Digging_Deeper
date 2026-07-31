@@ -15,9 +15,9 @@ MonoBehaviour:
   cropId: carrot
   displayName: Carrot
   seedCost: 10
-  growthDurationHours: 5
+  growthDurationHours: 0.01
   harvestAmount: 1
-  plantPrefab: {fileID: 0}
+  plantPrefab: {fileID: 1000010164499024, guid: f0666abddd74e5644ac4cf977d74e5e9, type: 3}
   placeholderColor: {r: 1, g: 0.41492468, b: 0, a: 1}
   sessionEffects:
-  - {fileID: 11400000, guid: 674b56c3f657c4ebdafbece7a6ba81d5, type: 2}
+  - {fileID: 11400000, guid: 13c1f697e734c4cc2942d8d245d41d4d, type: 2}

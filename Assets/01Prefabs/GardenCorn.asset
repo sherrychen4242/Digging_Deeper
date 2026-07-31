@@ -15,9 +15,9 @@ MonoBehaviour:
   cropId: corn
   displayName: Corn
   seedCost: 25
-  growthDurationHours: 12
+  growthDurationHours: 0.02
   harvestAmount: 1
-  plantPrefab: {fileID: 0}
+  plantPrefab: {fileID: 1000012235373026, guid: 1c8776a0b36cd9a4f813bf0d2d59d109, type: 3}
   placeholderColor: {r: 0.9078033, g: 1, b: 0, a: 1}
   sessionEffects:
   - {fileID: 11400000, guid: a618c8192301c41d9b143de632d99791, type: 2}

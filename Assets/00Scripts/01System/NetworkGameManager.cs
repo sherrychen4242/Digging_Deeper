@@ -13,6 +13,9 @@ public sealed class NetworkGameManager : MonoBehaviourPunCallbacks
     [SerializeField] private string playerPrefabName = "NetworkPlayer";
     [SerializeField] private Transform[] spawnPoints;
 
+    [Header("Developer Shortcuts")]
+    [SerializeField] private bool enableResourceGrantShortcuts;
+
     private GameObject localPlayer;
     private ProceduralVoxelWorld proceduralWorld;
     private QuestionRoundManager questionRoundManager;
@@ -271,6 +274,7 @@ public sealed class NetworkGameManager : MonoBehaviourPunCallbacks
             proceduralWorld = worldObject.AddComponent<ProceduralVoxelWorld>();
         }
 
+        proceduralWorld.SetResourceGrantShortcutsEnabled(enableResourceGrantShortcuts);
         proceduralWorld.InitializeForCurrentRoom();
 
         while (proceduralWorld != null && !proceduralWorld.IsGenerated)

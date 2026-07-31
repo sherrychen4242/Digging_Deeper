@@ -905,7 +905,7 @@ public sealed class GardenGameManager : MonoBehaviour
         if (crop.PlantPrefab != null)
         {
             plantVisual = Instantiate(crop.PlantPrefab, cell.transform);
-            plantVisual.transform.localPosition = Vector3.up * 0.05f;
+            plantVisual.transform.position = cell.GetGroundSurfacePosition() + Vector3.up * 0.05f;
             plantVisual.transform.localRotation = Quaternion.identity;
         }
         else

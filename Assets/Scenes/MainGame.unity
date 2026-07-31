@@ -6504,6 +6504,7 @@ MonoBehaviour:
   - {fileID: 572402218}
   - {fileID: 2125655353}
   - {fileID: 1733907060}
+  enableResourceGrantShortcuts: 1
 --- !u!4 &1110278161
 Transform:
   m_ObjectHideFlags: 0

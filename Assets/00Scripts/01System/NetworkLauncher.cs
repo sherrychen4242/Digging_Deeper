@@ -61,6 +61,9 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
     [SerializeField, FormerlySerializedAs("gardenButton")]
     private Button mainMenuGardenButton;
 
+    [Header("Main Menu Quit UI")]
+    [SerializeField] private Button mainMenuQuitButton;
+
     [Header("Room Garden UI")]
     [SerializeField] private Button roomGardenButton;
     [SerializeField] private Button inventoryButton;
@@ -401,6 +404,15 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         }
 
         SceneManager.LoadScene(gardenSceneName);
+    }
+
+    public void QuitGame()
+    {
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.isPlaying = false;
+#else
+        Application.Quit();
+#endif
     }
 
     public void OpenCropInventory()
@@ -939,6 +951,11 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         if (mainMenuGardenButton != null)
         {
             mainMenuGardenButton.onClick.AddListener(OpenGarden);
+        }
+
+        if (mainMenuQuitButton != null)
+        {
+            mainMenuQuitButton.onClick.AddListener(QuitGame);
         }
 
         if (roomGardenButton != null)
