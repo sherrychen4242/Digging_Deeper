@@ -43,7 +43,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
     [SerializeField] private int maximumJumpCount = 3;
 
     [Header("Respawning")]
-    [SerializeField] private float fallRespawnY = -20f;
+    [SerializeField, Min(0f)] private float fallRespawnDistanceBelowWorld = 5f;
 
     [Header("Worm Animation")]
     [SerializeField] private Animator wormAnimator;
@@ -197,7 +197,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
             return;
         }
 
-        if (playerStats != null && transform.position.y < fallRespawnY)
+        if (playerStats != null && HasFallenBelowWorld())
         {
             playerStats.RequestFallRespawn();
             return;
@@ -222,6 +222,19 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
         }
+    }
+
+    private bool HasFallenBelowWorld()
+    {
+        ProceduralVoxelWorld world = ProceduralVoxelWorld.Instance;
+
+        if (world == null)
+        {
+            return false;
+        }
+
+        float worldBottomY = world.transform.TransformPoint(Vector3.zero).y;
+        return transform.position.y < worldBottomY - fallRespawnDistanceBelowWorld;
     }
 
     private void LateUpdate()

@@ -171,13 +171,15 @@ public sealed class QuestionMasterPanel : MonoBehaviour
 
         if (hostQuizMenuToggleButton != null)
         {
-            hostQuizMenuToggleButton.SetActive(isMasterClient);
+            bool shouldShowHostQuizMenuToggle =
+                isMasterClient && !isAutomaticPresentationEnabled;
+            hostQuizMenuToggleButton.SetActive(shouldShowHostQuizMenuToggle);
 
             Button hostQuizMenuButton = hostQuizMenuToggleButton.GetComponentInChildren<Button>(true);
 
             if (hostQuizMenuButton != null)
             {
-                hostQuizMenuButton.interactable = !isAutomaticPresentationEnabled;
+                hostQuizMenuButton.interactable = shouldShowHostQuizMenuToggle;
             }
         }
 

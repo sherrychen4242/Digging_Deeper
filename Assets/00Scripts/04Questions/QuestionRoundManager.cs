@@ -14,7 +14,7 @@ public sealed class QuestionRoundManager : MonoBehaviourPunCallbacks, IOnEventCa
     public const string AutomaticPresentationRoomPropertyKey = "AutomaticQuestionPresentation";
     public const string RandomPresentationRoomPropertyKey = "RandomQuestionPresentation";
     public const string QuestionCooldownRoomPropertyKey = "QuestionPresentationCooldown";
-    public const float DefaultQuestionCooldownSeconds = 10f;
+    public const float DefaultQuestionCooldownSeconds = 20f;
     public const float MinimumQuestionCooldownSeconds = 1f;
     public const float MaximumQuestionCooldownSeconds = 120f;
 

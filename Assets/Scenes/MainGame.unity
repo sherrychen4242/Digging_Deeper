@@ -1953,7 +1953,7 @@ MonoBehaviour:
   earthDebrisWaterParticleEffectPrefab: {fileID: 368847735381347862, guid: 320c451f2dd7a4ca9b915318a7e344b9, type: 3}
   earthDestroyParticleEffectPrefab: {fileID: 368847735381347862, guid: 27601bdc9010241b9a65d5211acdbb39, type: 3}
   earthDestroyEffectFallbackLifetime: 4
-  monsterChancePercent: 5
+  monsterChancePercent: 10
   waterChancePercent: 10
   crystalChancePercent: 10
   maximumDestroyDistance: 5
