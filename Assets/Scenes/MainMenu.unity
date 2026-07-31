@@ -6965,6 +6965,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 5ffbf3a285ba7ac4abece10dc8fe98f1, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::NetworkLauncher
+  cursorTexture: {fileID: 2800000, guid: 70cba94114cb44236b5b8373d2e8e430, type: 3}
+  cursorHotspot: {x: 0, y: 0}
+  cursorMode: 0
   connectionPanel: {fileID: 595043342}
   lobbyPanel: {fileID: 1384242603}
   roomPanel: {fileID: 1653104866}

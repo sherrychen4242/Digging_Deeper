@@ -13,6 +13,11 @@ using Hashtable = ExitGames.Client.Photon.Hashtable;
 
 public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
 {
+    [Header("Cursor")]
+    [SerializeField] private Texture2D cursorTexture;
+    [SerializeField] private Vector2 cursorHotspot;
+    [SerializeField] private CursorMode cursorMode = CursorMode.Auto;
+
     [Header("Panels")]
     [SerializeField] private GameObject connectionPanel;
     [SerializeField] private GameObject lobbyPanel;
@@ -1685,9 +1690,10 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         }
     }
 
-    private static void SetMenuCursorState()
+    private void SetMenuCursorState()
     {
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
+        Cursor.SetCursor(cursorTexture, cursorHotspot, cursorMode);
     }
 }
