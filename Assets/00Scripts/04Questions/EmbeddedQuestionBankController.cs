@@ -36,6 +36,7 @@ public sealed class EmbeddedQuestionBankController : MonoBehaviourPunCallbacks
 
     private bool controlsBound;
     private bool isRefreshing;
+    private bool isLoadingEmbeddedWorkbook;
 
     private void Awake()
     {
@@ -112,6 +113,11 @@ public sealed class EmbeddedQuestionBankController : MonoBehaviourPunCallbacks
 
     public void ClearSelection()
     {
+        if (isLoadingEmbeddedWorkbook)
+        {
+            return;
+        }
+
         isRefreshing = true;
 
         foreach (CategoryToggleBinding binding in categoryToggles ?? Array.Empty<CategoryToggleBinding>())
@@ -128,6 +134,11 @@ public sealed class EmbeddedQuestionBankController : MonoBehaviourPunCallbacks
 
     public void UseSelectedCategories()
     {
+        if (isLoadingEmbeddedWorkbook)
+        {
+            return;
+        }
+
         if (!CanManageEmbeddedQuestionBank())
         {
             SetStatus("Only the room host can select embedded questions.");
@@ -145,18 +156,38 @@ public sealed class EmbeddedQuestionBankController : MonoBehaviourPunCallbacks
 
         string workbookPath = GetWorkbookPath();
         QuestionBankService questionBank = QuestionBankService.EnsureInstance();
+        isLoadingEmbeddedWorkbook = true;
+        RefreshUi();
+        SetStatus("Loading embedded questions...");
+        StartCoroutine(LoadSelectedCategories(questionBank, workbookPath, selectedCategories));
+    }
 
-        if (!questionBank.TryLoadEmbeddedWorkbook(
-                workbookPath,
-                selectedCategories,
-                out string status))
+    private System.Collections.IEnumerator LoadSelectedCategories(
+        QuestionBankService questionBank,
+        string workbookPath,
+        List<EmbeddedQuestionCategory> selectedCategories)
+    {
+        bool loaded = false;
+        string status = "Could not load embedded questions.";
+
+        yield return questionBank.LoadEmbeddedWorkbookAsync(
+            workbookPath,
+            selectedCategories,
+            (wasLoaded, loadStatus) =>
+            {
+                loaded = wasLoaded;
+                status = loadStatus;
+            });
+
+        isLoadingEmbeddedWorkbook = false;
+        RefreshUi();
+        SetStatus(status);
+
+        if (!loaded)
         {
-            SetStatus(status);
-            RefreshUi();
-            return;
+            yield break;
         }
 
-        SetStatus(status);
         NetworkLauncher launcher = FindFirstObjectByType<NetworkLauncher>();
         launcher?.RefreshRoomQuestionBankUi();
         SetPanelVisible(false);
@@ -266,7 +297,7 @@ public sealed class EmbeddedQuestionBankController : MonoBehaviourPunCallbacks
         {
             if (binding?.Toggle != null)
             {
-                binding.Toggle.interactable = canManage;
+                binding.Toggle.interactable = canManage && !isLoadingEmbeddedWorkbook;
             }
         }
 
@@ -274,15 +305,18 @@ public sealed class EmbeddedQuestionBankController : MonoBehaviourPunCallbacks
 
         if (useSelectedCategoriesButton != null)
         {
-            useSelectedCategoriesButton.interactable = canManage && selectedCategories.Count > 0;
+            useSelectedCategoriesButton.interactable =
+                canManage && selectedCategories.Count > 0 && !isLoadingEmbeddedWorkbook;
         }
 
         if (clearSelectionButton != null)
         {
-            clearSelectionButton.interactable = canManage && selectedCategories.Count > 0;
+            clearSelectionButton.interactable =
+                canManage && selectedCategories.Count > 0 && !isLoadingEmbeddedWorkbook;
         }
 
-        if (embeddedQuestionBankPanel != null && embeddedQuestionBankPanel.activeSelf)
+        if (!isLoadingEmbeddedWorkbook && embeddedQuestionBankPanel != null &&
+            embeddedQuestionBankPanel.activeSelf)
         {
             SetStatus(selectedCategories.Count == 0
                 ? "Select one or more categories."

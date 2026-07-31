@@ -6,6 +6,7 @@ Keep that relative path when building the game. Its first worksheet must keep th
 `Category`, `Question`, `Option 1`, `Option 2`, `Option 3`, `Option 4`, `Correct Answer Index`.
 
 The implemented loader filters the workbook by category, replaces the active room question bank, and sends the filtered questions to every player through the existing Photon question-bank synchronization.
+In WebGL builds, the workbook is fetched asynchronously from `StreamingAssets`, so keep it in the build output and ensure the web host serves that file.
 
 ## 1. Add The Room Button
 
