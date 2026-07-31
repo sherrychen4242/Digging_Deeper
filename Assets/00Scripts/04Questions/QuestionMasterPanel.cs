@@ -39,6 +39,7 @@ public sealed class QuestionMasterPanel : MonoBehaviour
     public static QuestionMasterPanel Instance { get; private set; }
     public bool IsMenuVisible =>
         PhotonNetwork.IsMasterClient &&
+        !QuestionRoundManager.IsAutomaticPresentationEnabled &&
         masterControlRoot != null &&
         masterControlRoot.activeInHierarchy;
 
@@ -77,7 +78,8 @@ public sealed class QuestionMasterPanel : MonoBehaviour
 
     public void OpenMenu()
     {
-        if (PhotonNetwork.IsMasterClient && masterControlRoot != null)
+        if (PhotonNetwork.IsMasterClient && !QuestionRoundManager.IsAutomaticPresentationEnabled &&
+            masterControlRoot != null)
         {
             masterControlRoot.SetActive(true);
             ApplyMasterMenuState();
@@ -95,7 +97,8 @@ public sealed class QuestionMasterPanel : MonoBehaviour
 
     public void ToggleMenu()
     {
-        if (!PhotonNetwork.IsMasterClient || masterControlRoot == null)
+        if (!PhotonNetwork.IsMasterClient || QuestionRoundManager.IsAutomaticPresentationEnabled ||
+            masterControlRoot == null)
         {
             return;
         }
@@ -128,6 +131,12 @@ public sealed class QuestionMasterPanel : MonoBehaviour
 
     public void PresentSelectedQuestion()
     {
+        if (QuestionRoundManager.IsAutomaticPresentationEnabled)
+        {
+            SetStatus("Automatic question presentation is enabled.");
+            return;
+        }
+
         if (roundManager == null)
         {
             SetStatus("Quiz manager is not ready yet.");
@@ -156,12 +165,26 @@ public sealed class QuestionMasterPanel : MonoBehaviour
     private void UpdateAuthority()
     {
         bool isMasterClient = PhotonNetwork.IsMasterClient;
+        bool isAutomaticPresentationEnabled = QuestionRoundManager.IsAutomaticPresentationEnabled;
 
         ResolveHostToggleReference();
 
         if (hostQuizMenuToggleButton != null)
         {
             hostQuizMenuToggleButton.SetActive(isMasterClient);
+
+            Button hostQuizMenuButton = hostQuizMenuToggleButton.GetComponentInChildren<Button>(true);
+
+            if (hostQuizMenuButton != null)
+            {
+                hostQuizMenuButton.interactable = !isAutomaticPresentationEnabled;
+            }
+        }
+
+        if (isAutomaticPresentationEnabled && masterControlRoot != null &&
+            masterControlRoot.activeSelf)
+        {
+            masterControlRoot.SetActive(false);
         }
 
         if (hasRecordedAuthority && wasMasterClient == isMasterClient)
@@ -185,7 +208,8 @@ public sealed class QuestionMasterPanel : MonoBehaviour
 
     private void HandleMasterShortcut()
     {
-        if (!Input.GetKeyDown(KeyCode.Q) || IsTypingIntoInputField())
+        if (QuestionRoundManager.IsAutomaticPresentationEnabled || !Input.GetKeyDown(KeyCode.Q) ||
+            IsTypingIntoInputField())
         {
             return;
         }

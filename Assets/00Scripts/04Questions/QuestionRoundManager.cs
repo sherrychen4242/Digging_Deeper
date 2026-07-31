@@ -11,6 +11,12 @@ public sealed class QuestionRoundManager : MonoBehaviourPunCallbacks, IOnEventCa
     public const float QuestionDurationSeconds = 30f;
     public const int CorrectAnswerEnergyReward = 100;
     public const int IncorrectAnswerEnergyReward = 20;
+    public const string AutomaticPresentationRoomPropertyKey = "AutomaticQuestionPresentation";
+    public const string RandomPresentationRoomPropertyKey = "RandomQuestionPresentation";
+    public const string QuestionCooldownRoomPropertyKey = "QuestionPresentationCooldown";
+    public const float DefaultQuestionCooldownSeconds = 10f;
+    public const float MinimumQuestionCooldownSeconds = 1f;
+    public const float MaximumQuestionCooldownSeconds = 120f;
 
     public static QuestionRoundManager Instance { get; private set; }
 
@@ -22,14 +28,28 @@ public sealed class QuestionRoundManager : MonoBehaviourPunCallbacks, IOnEventCa
     public double CurrentQuestionEndTime { get; private set; }
     public bool HasSubmittedLocalAnswer { get; private set; }
     public bool HasActiveQuestion => CurrentQuestionIndex >= 0;
+    public bool IsQuestionPresentationInProgress =>
+        HasActiveQuestion && !IsCurrentQuestionExpired;
     public bool ShouldShowQuestionForLocalPlayer =>
-        HasActiveQuestion &&
+        IsQuestionPresentationInProgress &&
         !PhotonNetwork.IsMasterClient &&
         (CurrentTargetActorNumber == 0 ||
             (PhotonNetwork.LocalPlayer != null &&
              CurrentTargetActorNumber == PhotonNetwork.LocalPlayer.ActorNumber));
 
+    public static bool IsAutomaticPresentationEnabled =>
+        TryGetRoomBoolean(AutomaticPresentationRoomPropertyKey);
+
+    public static bool IsRandomPresentationEnabled =>
+        TryGetRoomBoolean(RandomPresentationRoomPropertyKey);
+
+    public static float QuestionCooldownSeconds => GetQuestionCooldownSeconds();
+
     private readonly HashSet<int> playersWhoAnswered = new HashSet<int>();
+    private readonly HashSet<int> playersWhoFinishedQuestion = new HashSet<int>();
+    private ProceduralVoxelWorld proceduralWorld;
+    private bool wasAutomaticPresentationEnabled;
+    private double nextAutomaticPresentationTime;
 
     private void Awake()
     {
@@ -50,7 +70,20 @@ public sealed class QuestionRoundManager : MonoBehaviourPunCallbacks, IOnEventCa
         }
     }
 
+    private void Update()
+    {
+        UpdateAutomaticPresentation();
+    }
+
     public bool PresentQuestion(int questionIndex, int targetActorNumber = 0)
+    {
+        return PresentQuestion(questionIndex, targetActorNumber, QuestionDurationSeconds);
+    }
+
+    private bool PresentQuestion(
+        int questionIndex,
+        int targetActorNumber,
+        float presentationDurationSeconds)
     {
         if (!PhotonNetwork.IsMasterClient)
         {
@@ -64,7 +97,7 @@ public sealed class QuestionRoundManager : MonoBehaviourPunCallbacks, IOnEventCa
             return false;
         }
 
-        double endTime = PhotonNetwork.Time + QuestionDurationSeconds;
+        double endTime = PhotonNetwork.Time + Mathf.Max(0f, presentationDurationSeconds);
         ApplyQuestionPresentation(questionIndex, targetActorNumber, endTime);
 
         RaiseEventOptions raiseEventOptions = targetActorNumber == 0
@@ -98,6 +131,33 @@ public sealed class QuestionRoundManager : MonoBehaviourPunCallbacks, IOnEventCa
         return true;
     }
 
+    public void NotifyLocalQuestionPanelHidden(int questionIndex)
+    {
+        if (!ShouldShowQuestionForLocalPlayer || questionIndex != CurrentQuestionIndex)
+        {
+            return;
+        }
+
+        PhotonNetwork.RaiseEvent(
+            GameplayEventCodes.QuestionPresentationFinished,
+            new object[] { questionIndex, CurrentQuestionEndTime },
+            new RaiseEventOptions { Receivers = ReceiverGroup.MasterClient },
+            SendOptions.SendReliable);
+    }
+
+    public bool ShouldPauseEnemyAttacksFor(PlayerStats playerStats)
+    {
+        if (playerStats == null || playerStats.HasUnlimitedResources ||
+            !IsQuestionPresentationInProgress || playerStats.photonView.Owner == null)
+        {
+            return false;
+        }
+
+        int actorNumber = playerStats.photonView.Owner.ActorNumber;
+        return (CurrentTargetActorNumber == 0 || CurrentTargetActorNumber == actorNumber) &&
+            !playersWhoFinishedQuestion.Contains(actorNumber);
+    }
+
     public int GetRemainingSeconds()
     {
         if (!HasActiveQuestion)
@@ -124,6 +184,9 @@ public sealed class QuestionRoundManager : MonoBehaviourPunCallbacks, IOnEventCa
             case GameplayEventCodes.QuestionAnswerResult:
                 HandleAnswerResult(photonEvent.CustomData);
                 break;
+            case GameplayEventCodes.QuestionPresentationFinished:
+                HandleQuestionPresentationFinished(photonEvent);
+                break;
         }
     }
 
@@ -144,7 +207,156 @@ public sealed class QuestionRoundManager : MonoBehaviourPunCallbacks, IOnEventCa
         CurrentQuestionEndTime = endTime;
         HasSubmittedLocalAnswer = false;
         playersWhoAnswered.Clear();
+        playersWhoFinishedQuestion.Clear();
         QuestionChanged?.Invoke();
+    }
+
+    private void HandleQuestionPresentationFinished(EventData photonEvent)
+    {
+        if (!PhotonNetwork.IsMasterClient || photonEvent.CustomData is not object[] data ||
+            data.Length != 2 || data[0] is not int questionIndex || data[1] is not double endTime ||
+            questionIndex != CurrentQuestionIndex ||
+            !Mathf.Approximately((float)endTime, (float)CurrentQuestionEndTime) ||
+            !IsQuestionPresentationInProgress ||
+            !CanActorAnswer(photonEvent.Sender) || !playersWhoAnswered.Contains(photonEvent.Sender))
+        {
+            return;
+        }
+
+        playersWhoFinishedQuestion.Add(photonEvent.Sender);
+    }
+
+    private void UpdateAutomaticPresentation()
+    {
+        if (!PhotonNetwork.IsMasterClient || !PhotonNetwork.InRoom ||
+            !IsAutomaticPresentationEnabled || !IsGameplayReady() || IsMatchFinished())
+        {
+            wasAutomaticPresentationEnabled = false;
+            return;
+        }
+
+        float cooldownSeconds = GetQuestionCooldownSeconds();
+
+        if (!wasAutomaticPresentationEnabled)
+        {
+            wasAutomaticPresentationEnabled = true;
+            nextAutomaticPresentationTime = IsQuestionPresentationInProgress
+                ? CurrentQuestionEndTime + cooldownSeconds
+                : PhotonNetwork.Time + cooldownSeconds;
+        }
+
+        if (IsQuestionPresentationInProgress || PhotonNetwork.Time < nextAutomaticPresentationTime)
+        {
+            return;
+        }
+
+        int questionIndex = GetNextAutomaticQuestionIndex();
+        float presentationDurationSeconds = Mathf.Min(
+            QuestionDurationSeconds,
+            cooldownSeconds);
+
+        if (questionIndex >= 0 && PresentQuestion(
+                questionIndex,
+                0,
+                presentationDurationSeconds))
+        {
+            nextAutomaticPresentationTime = CurrentQuestionEndTime +
+                (cooldownSeconds - presentationDurationSeconds);
+            return;
+        }
+
+        nextAutomaticPresentationTime = PhotonNetwork.Time + cooldownSeconds;
+    }
+
+    private int GetNextAutomaticQuestionIndex()
+    {
+        QuestionBankService questionBank = QuestionBankService.EnsureInstance();
+
+        if (!questionBank.HasQuestions)
+        {
+            return -1;
+        }
+
+        List<int> eligibleQuestionIndices = new List<int>();
+
+        for (int questionIndex = 0; questionIndex < questionBank.Questions.Count; questionIndex++)
+        {
+            QuizQuestion question = questionBank.GetQuestion(questionIndex);
+
+            if (question != null && question.HasCorrectOption)
+            {
+                eligibleQuestionIndices.Add(questionIndex);
+            }
+        }
+
+        if (eligibleQuestionIndices.Count == 0)
+        {
+            return -1;
+        }
+
+        if (IsRandomPresentationEnabled)
+        {
+            return eligibleQuestionIndices[UnityEngine.Random.Range(0, eligibleQuestionIndices.Count)];
+        }
+
+        int startingIndex = CurrentQuestionIndex >= 0
+            ? (CurrentQuestionIndex + 1) % questionBank.Questions.Count
+            : 0;
+
+        for (int offset = 0; offset < questionBank.Questions.Count; offset++)
+        {
+            int questionIndex = (startingIndex + offset) % questionBank.Questions.Count;
+            QuizQuestion question = questionBank.GetQuestion(questionIndex);
+
+            if (question != null && question.HasCorrectOption)
+            {
+                return questionIndex;
+            }
+        }
+
+        return -1;
+    }
+
+    private static bool TryGetRoomBoolean(string propertyKey)
+    {
+        return PhotonNetwork.CurrentRoom != null &&
+            PhotonNetwork.CurrentRoom.CustomProperties.TryGetValue(propertyKey, out object value) &&
+            value is bool booleanValue && booleanValue;
+    }
+
+    private static float GetQuestionCooldownSeconds()
+    {
+        if (PhotonNetwork.CurrentRoom == null ||
+            !PhotonNetwork.CurrentRoom.CustomProperties.TryGetValue(
+                QuestionCooldownRoomPropertyKey,
+                out object value))
+        {
+            return DefaultQuestionCooldownSeconds;
+        }
+
+        float cooldownSeconds = value switch
+        {
+            float floatValue => floatValue,
+            double doubleValue => (float)doubleValue,
+            int integerValue => integerValue,
+            _ => DefaultQuestionCooldownSeconds
+        };
+
+        return Mathf.Clamp(
+            cooldownSeconds,
+            MinimumQuestionCooldownSeconds,
+            MaximumQuestionCooldownSeconds);
+    }
+
+    private bool IsGameplayReady()
+    {
+        proceduralWorld ??= FindFirstObjectByType<ProceduralVoxelWorld>();
+        return proceduralWorld != null && proceduralWorld.IsGenerated && PlayerStats.LocalPlayer != null;
+    }
+
+    private bool IsMatchFinished()
+    {
+        return proceduralWorld != null && proceduralWorld.IsMatchFinished;
     }
 
     private void HandleAnswerSubmission(EventData photonEvent)

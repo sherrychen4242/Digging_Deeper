@@ -39,6 +39,7 @@ public static class GameplayEventCodes
     public const byte RemoveEarthDebrisProjectile = 117;
     public const byte MonsterDestroyed = 118;
     public const byte PlayWorldSound = 119;
+    public const byte QuestionPresentationFinished = 120;
 }
 
 public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCallback
@@ -150,6 +151,8 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     private Vector3Int magicOrbVoxelPosition;
     private bool hasMagicOrbVoxel;
     private bool isMatchFinished;
+
+    public bool IsMatchFinished => isMatchFinished;
     private bool isSpiderSurfaceNavigationReady;
     private int surfaceNavigationVersion;
     private bool resourceGrantShortcutsEnabled;
@@ -2618,6 +2621,13 @@ public sealed class WorldMonster : MonoBehaviour
 
     private bool CanAttack(PlayerStats target)
     {
+        QuestionRoundManager roundManager = QuestionRoundManager.Instance;
+
+        if (roundManager != null && roundManager.ShouldPauseEnemyAttacksFor(target))
+        {
+            return false;
+        }
+
         Vector3 rayOrigin = transform.position + (currentSurfaceNormal * 0.1f);
         CharacterController playerController = target.GetComponent<CharacterController>();
         Vector3 targetPoint = playerController != null && playerController.enabled

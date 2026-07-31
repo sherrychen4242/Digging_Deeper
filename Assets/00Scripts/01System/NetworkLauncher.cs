@@ -9,6 +9,7 @@ using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.Serialization;
 using UnityEngine.UI;
+using Hashtable = ExitGames.Client.Photon.Hashtable;
 
 public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
 {
@@ -49,6 +50,12 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
     [SerializeField] private TMP_Text playerListText;
     [SerializeField] private TMP_Text roomStatusText;
     [SerializeField] private Button startGameButton;
+
+    [Header("Automatic Question Presentation UI")]
+    [SerializeField] private Toggle automaticQuestionPresentationToggle;
+    [SerializeField] private Toggle randomQuestionPresentationToggle;
+    [SerializeField] private Slider questionCooldownSlider;
+    [SerializeField] private TMP_Text questionCooldownText;
 
     [Header("Statistics UI")]
     [SerializeField] private LocalStatisticsOverlay statisticsOverlay;
@@ -93,16 +100,19 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
     private bool openingGardenAfterLeavingRoom;
     private bool isCreateRoomPanelVisible;
     private bool isRoomListPanelVisible;
+    private bool isRefreshingQuestionPresentationControls;
     private int roomListPageIndex;
 
     public override void OnEnable()
     {
         base.OnEnable();
+        BindQuestionPresentationControls();
         SetMenuCursorState();
     }
 
     public override void OnDisable()
     {
+        UnbindQuestionPresentationControls();
         base.OnDisable();
     }
 
@@ -243,7 +253,16 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
             MaxPlayers = MaximumPlayers,
             IsOpen = true,
             IsVisible = true,
-            CleanupCacheOnLeave = true
+            CleanupCacheOnLeave = true,
+            CustomRoomProperties = new Hashtable
+            {
+                { QuestionRoundManager.AutomaticPresentationRoomPropertyKey, false },
+                { QuestionRoundManager.RandomPresentationRoomPropertyKey, false },
+                {
+                    QuestionRoundManager.QuestionCooldownRoomPropertyKey,
+                    QuestionRoundManager.DefaultQuestionCooldownSeconds
+                }
+            }
         };
 
         PhotonNetwork.CreateRoom(roomName, roomOptions, TypedLobby.Default);
@@ -348,7 +367,9 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
             return;
         }
 
-        if (!QuestionBankService.EnsureInstance().HasQuestions)
+        QuestionBankService questionBank = QuestionBankService.EnsureInstance();
+
+        if (!questionBank.HasQuestions)
         {
             const string questionBankRequiredMessage =
                 "Load at least one question workbook before starting the game.";
@@ -357,6 +378,14 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
             SetQuestionWorkbookStatus(
                 "No questions loaded. Choose a .xlsx or .csv file, then select Load Questions.");
             Debug.LogWarning(questionBankRequiredMessage, this);
+            return;
+        }
+
+        if (QuestionRoundManager.IsAutomaticPresentationEnabled &&
+            !questionBank.HasCompleteAnswerKey)
+        {
+            roomStatusText.text =
+                "Automatic presentation requires an answer key for every question.";
             return;
         }
 
@@ -578,6 +607,16 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         RefreshRoomUI();
     }
 
+    public override void OnRoomPropertiesUpdate(Hashtable propertiesThatChanged)
+    {
+        if (propertiesThatChanged.ContainsKey(QuestionRoundManager.AutomaticPresentationRoomPropertyKey) ||
+            propertiesThatChanged.ContainsKey(QuestionRoundManager.RandomPresentationRoomPropertyKey) ||
+            propertiesThatChanged.ContainsKey(QuestionRoundManager.QuestionCooldownRoomPropertyKey))
+        {
+            RefreshQuestionPresentationControls();
+        }
+    }
+
     public override void OnCreateRoomFailed(short returnCode, string message)
     {
         lobbyStatusText.text = $"Room creation failed: {message}";
@@ -672,6 +711,7 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         SetCropInventoryPanelVisible(false);
         ShowOnlyPanel(lobbyPanel);
         SetQuestionWorkbookPanelVisible(false);
+        RefreshQuestionPresentationControls();
         lobbyStatusText.text = "Connected. Create or join a room.";
         SetLobbyButtonsInteractable(true);
     }
@@ -724,6 +764,7 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
 
         startGameButton.gameObject.SetActive(PhotonNetwork.IsMasterClient);
         SetQuestionWorkbookPanelVisible(PhotonNetwork.IsMasterClient);
+        RefreshQuestionPresentationControls();
 
         if (PhotonNetwork.IsMasterClient)
         {
@@ -736,6 +777,139 @@ public sealed class NetworkLauncher : MonoBehaviourPunCallbacks
         {
             roomStatusText.text = "Waiting for the host to start the game.";
         }
+    }
+
+    private void BindQuestionPresentationControls()
+    {
+        if (automaticQuestionPresentationToggle != null)
+        {
+            automaticQuestionPresentationToggle.onValueChanged.AddListener(
+                HandleQuestionPresentationControlChanged);
+        }
+
+        if (randomQuestionPresentationToggle != null)
+        {
+            randomQuestionPresentationToggle.onValueChanged.AddListener(
+                HandleQuestionPresentationControlChanged);
+        }
+
+        if (questionCooldownSlider != null)
+        {
+            questionCooldownSlider.onValueChanged.AddListener(
+                HandleQuestionPresentationCooldownChanged);
+        }
+    }
+
+    private void UnbindQuestionPresentationControls()
+    {
+        if (automaticQuestionPresentationToggle != null)
+        {
+            automaticQuestionPresentationToggle.onValueChanged.RemoveListener(
+                HandleQuestionPresentationControlChanged);
+        }
+
+        if (randomQuestionPresentationToggle != null)
+        {
+            randomQuestionPresentationToggle.onValueChanged.RemoveListener(
+                HandleQuestionPresentationControlChanged);
+        }
+
+        if (questionCooldownSlider != null)
+        {
+            questionCooldownSlider.onValueChanged.RemoveListener(
+                HandleQuestionPresentationCooldownChanged);
+        }
+    }
+
+    private void HandleQuestionPresentationControlChanged(bool _) =>
+        SaveQuestionPresentationSettings();
+
+    private void HandleQuestionPresentationCooldownChanged(float _) =>
+        SaveQuestionPresentationSettings();
+
+    private void SaveQuestionPresentationSettings()
+    {
+        if (isRefreshingQuestionPresentationControls || !PhotonNetwork.InRoom ||
+            !PhotonNetwork.IsMasterClient || PhotonNetwork.CurrentRoom == null)
+        {
+            return;
+        }
+
+        float cooldownSeconds = questionCooldownSlider != null
+            ? questionCooldownSlider.value
+            : QuestionRoundManager.DefaultQuestionCooldownSeconds;
+        bool isAutomaticPresentationEnabled = automaticQuestionPresentationToggle != null &&
+            automaticQuestionPresentationToggle.isOn;
+
+        if (!QuestionRoundManager.IsAutomaticPresentationEnabled &&
+            isAutomaticPresentationEnabled &&
+            !QuestionBankService.EnsureInstance().HasCompleteAnswerKey)
+        {
+            automaticQuestionPresentationToggle.SetIsOnWithoutNotify(false);
+
+            if (roomStatusText != null)
+            {
+                roomStatusText.text =
+                    "Automatic presentation requires an answer key for every question.";
+            }
+
+            return;
+        }
+
+        PhotonNetwork.CurrentRoom.SetCustomProperties(new Hashtable
+        {
+            {
+                QuestionRoundManager.AutomaticPresentationRoomPropertyKey,
+                isAutomaticPresentationEnabled
+            },
+            {
+                QuestionRoundManager.RandomPresentationRoomPropertyKey,
+                randomQuestionPresentationToggle != null && randomQuestionPresentationToggle.isOn
+            },
+            {
+                QuestionRoundManager.QuestionCooldownRoomPropertyKey,
+                Mathf.Clamp(
+                    cooldownSeconds,
+                    QuestionRoundManager.MinimumQuestionCooldownSeconds,
+                    QuestionRoundManager.MaximumQuestionCooldownSeconds)
+            }
+        });
+    }
+
+    private void RefreshQuestionPresentationControls()
+    {
+        bool isHost = PhotonNetwork.InRoom && PhotonNetwork.IsMasterClient;
+
+        if (automaticQuestionPresentationToggle == null ||
+            randomQuestionPresentationToggle == null || questionCooldownSlider == null)
+        {
+            return;
+        }
+
+        isRefreshingQuestionPresentationControls = true;
+
+        questionCooldownSlider.minValue = QuestionRoundManager.MinimumQuestionCooldownSeconds;
+        questionCooldownSlider.maxValue = QuestionRoundManager.MaximumQuestionCooldownSeconds;
+        questionCooldownSlider.wholeNumbers = true;
+
+        bool isAutomaticPresentationEnabled =
+            QuestionRoundManager.IsAutomaticPresentationEnabled;
+        automaticQuestionPresentationToggle.SetIsOnWithoutNotify(isAutomaticPresentationEnabled);
+        randomQuestionPresentationToggle.SetIsOnWithoutNotify(
+            QuestionRoundManager.IsRandomPresentationEnabled);
+        questionCooldownSlider.SetValueWithoutNotify(QuestionRoundManager.QuestionCooldownSeconds);
+
+        automaticQuestionPresentationToggle.interactable = isHost;
+        randomQuestionPresentationToggle.interactable = isHost && isAutomaticPresentationEnabled;
+        questionCooldownSlider.interactable = isHost && isAutomaticPresentationEnabled;
+
+        if (questionCooldownText != null)
+        {
+            questionCooldownText.text =
+                $"Cooldown: {Mathf.RoundToInt(QuestionRoundManager.QuestionCooldownSeconds)} seconds";
+        }
+
+        isRefreshingQuestionPresentationControls = false;
     }
 
     private void SetLobbyButtonsInteractable(bool interactable)

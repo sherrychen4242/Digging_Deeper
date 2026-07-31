@@ -57,6 +57,7 @@ public sealed class QuestionPlayerPanel : MonoBehaviour
             isWaitingToCloseAfterAnswer = false;
             hasClosedQuestionAfterAnswer = true;
             SetPanelVisible(false);
+            roundManager.NotifyLocalQuestionPanelHidden(displayedQuestionIndex);
             PlayerStats.LocalPlayer?.RequestQuestionAnswerImmunity();
             return;
         }
