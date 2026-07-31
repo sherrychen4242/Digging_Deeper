@@ -1950,6 +1950,7 @@ MonoBehaviour:
   crystalPrefab: {fileID: 2154972310632589500, guid: 2acc8f2c794674207b11b221a1bb256e, type: 3}
   magicOrbPrefab: {fileID: 3663361375122975246, guid: 6b706378824934317bb68c980a70cab1, type: 3}
   earthDebrisPrefab: {fileID: 936608907743275910, guid: 8b437f72766ed46a3bbca1730d6db09e, type: 3}
+  energyPrefab: {fileID: 6868726773135675586, guid: e424a6c3f5457440d9a38f96a7b0ba5c, type: 3}
   earthDebrisWaterParticleEffectPrefab: {fileID: 368847735381347862, guid: 320c451f2dd7a4ca9b915318a7e344b9, type: 3}
   earthDestroyParticleEffectPrefab: {fileID: 368847735381347862, guid: 27601bdc9010241b9a65d5211acdbb39, type: 3}
   earthDestroyEffectFallbackLifetime: 4
@@ -1961,6 +1962,10 @@ MonoBehaviour:
   pickupMagnetDistance: 3
   pickupMagnetMoveSpeed: 2
   spawnHeightAboveGround: 2.5
+  minimumEnergySpawnInterval: 5
+  maximumEnergySpawnInterval: 10
+  energyFallHeight: 12
+  energyFallSpeed: 8
   earthDebrisPerDestroyedVoxel: 10
   earthDebrisCostPerShot: 5
   earthDebrisDamage: 20

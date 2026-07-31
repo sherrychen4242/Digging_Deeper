@@ -15,7 +15,8 @@ public enum VoxelContent : byte
     Water = 2,
     Crystals = 3,
     MagicOrb = 4,
-    EarthDebris = 5
+    EarthDebris = 5,
+    Energy = 6
 }
 
 public static class GameplayEventCodes
@@ -55,6 +56,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     private const int MagicOrbRegionSize = 5;
     private const int MagicOrbSeedSalt = 417;
     private const int DeveloperMagicOrbRewardId = -1;
+    private const int EnergyRewardAmount = 20;
 
     public static ProceduralVoxelWorld Instance { get; private set; }
 
@@ -71,6 +73,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     [SerializeField, FormerlySerializedAs("diamondPrefab")] private GameObject crystalPrefab;
     [SerializeField] private GameObject magicOrbPrefab;
     [SerializeField] private GameObject earthDebrisPrefab;
+    [SerializeField] private GameObject energyPrefab;
     [SerializeField] private GameObject earthDebrisWaterParticleEffectPrefab;
     [SerializeField] private GameObject earthDestroyParticleEffectPrefab;
     [SerializeField] private float earthDestroyEffectFallbackLifetime = 4f;
@@ -88,6 +91,13 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     [SerializeField] private float pickupMagnetDistance = 3f;
     [SerializeField] private float pickupMagnetMoveSpeed = 11f;
     [SerializeField] private float spawnHeightAboveGround = 2.5f;
+
+    [Header("Energy Drops")]
+    [SerializeField, Min(0.1f)] private float minimumEnergySpawnInterval = 12f;
+    [SerializeField, Min(0.1f)] private float maximumEnergySpawnInterval = 20f;
+    [SerializeField, Min(0.1f)] private float energyFallHeight = 12f;
+    [SerializeField, Min(0.1f)] private float energyFallSpeed = 8f;
+    [SerializeField, Min(0f)] private float energyLandingHeightAboveGround = 0.55f;
 
     [Header("Earth Debris")]
     [SerializeField, Min(1)] private int earthDebrisPerDestroyedVoxel = 10;
@@ -120,6 +130,8 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     public float PickupDistance => pickupDistance;
     public float PickupMagnetDistance => pickupMagnetDistance;
     public float PickupMagnetMoveSpeed => pickupMagnetMoveSpeed;
+    public float EnergyFallHeight => energyFallHeight;
+    public float EnergyFallSpeed => energyFallSpeed;
     public int EarthDebrisDamage => earthDebrisDamage;
     public float EarthDebrisProjectileSpeed => earthDebrisProjectileSpeed;
     public float EarthDebrisProjectileLifetime => earthDebrisProjectileLifetime;
@@ -143,9 +155,11 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
     private Coroutine generationRoutine;
     private Coroutine surfaceGraphRebuildRoutine;
+    private Coroutine energySpawnRoutine;
     private VoxelSurfaceNavigator surfaceNavigator;
     private int worldSeed;
     private int generatedWorldSize;
+    private int nextDynamicRewardId;
     private int nextEarthDebrisProjectileId;
     private bool hasWorldSeed;
     private Vector3Int magicOrbVoxelPosition;
@@ -234,6 +248,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         {
             EnsureWorldConfiguration();
             RequestSurfaceGraphRebuild();
+            StartEnergySpawnRoutine();
         }
     }
 
@@ -306,6 +321,13 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
     public Vector3 GetSafeSpawnPosition(Vector3 suggestedPosition)
     {
+        return GetSpawnPositionAboveGround(suggestedPosition, spawnHeightAboveGround);
+    }
+
+    private Vector3 GetSpawnPositionAboveGround(
+        Vector3 suggestedPosition,
+        float heightAboveGround)
+    {
         Vector3 localPosition = transform.InverseTransformPoint(suggestedPosition);
         localPosition.x = Mathf.Clamp(localPosition.x, 0.5f, worldSize - 0.5f);
         localPosition.z = Mathf.Clamp(localPosition.z, 0.5f, worldSize - 0.5f);
@@ -326,12 +348,12 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             hit.collider != null &&
             hit.collider.GetComponentInParent<EarthVoxel>() != null)
         {
-            return hit.point + (Vector3.up * spawnHeightAboveGround);
+            return hit.point + (Vector3.up * heightAboveGround);
         }
 
         // Fallback when no voxel is hit: stay close to the expected surface
         // so the controller does not tunnel through colliders after a long fall.
-        localPosition.y = (worldSize - 0.5f) + spawnHeightAboveGround;
+        localPosition.y = (worldSize - 0.5f) + heightAboveGround;
         return transform.TransformPoint(localPosition);
     }
 
@@ -778,6 +800,65 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         generationRoutine = null;
         ResetSessionEarthDebrisOnMaster();
         RequestSurfaceGraphRebuild();
+        StartEnergySpawnRoutine();
+    }
+
+    private void StartEnergySpawnRoutine()
+    {
+        if (!PhotonNetwork.IsMasterClient || !IsGenerated || isMatchFinished ||
+            energySpawnRoutine != null)
+        {
+            return;
+        }
+
+        energySpawnRoutine = StartCoroutine(SpawnEnergyRoutine());
+    }
+
+    private IEnumerator SpawnEnergyRoutine()
+    {
+        while (PhotonNetwork.IsMasterClient && IsGenerated && !isMatchFinished)
+        {
+            float minimumInterval = Mathf.Min(
+                minimumEnergySpawnInterval,
+                maximumEnergySpawnInterval);
+            float maximumInterval = Mathf.Max(
+                minimumEnergySpawnInterval,
+                maximumEnergySpawnInterval);
+
+            yield return new WaitForSeconds(Random.Range(minimumInterval, maximumInterval));
+
+            if (!PhotonNetwork.IsMasterClient || !IsGenerated || isMatchFinished)
+            {
+                continue;
+            }
+
+            SpawnEnergyOnMaster();
+        }
+
+        energySpawnRoutine = null;
+    }
+
+    private void SpawnEnergyOnMaster()
+    {
+        if (!PhotonNetwork.IsMasterClient || !IsGenerated || isMatchFinished)
+        {
+            return;
+        }
+
+        float minimumCoordinate = 0.5f;
+        float maximumCoordinate = worldSize - 0.5f;
+        Vector3 suggestedPosition = transform.TransformPoint(new Vector3(
+            Random.Range(minimumCoordinate, maximumCoordinate),
+            0f,
+            Random.Range(minimumCoordinate, maximumCoordinate)));
+
+        SpawnReward(
+            GetNextDynamicRewardId(),
+            VoxelContent.Energy,
+            EnergyRewardAmount,
+            GetSpawnPositionAboveGround(suggestedPosition, energyLandingHeightAboveGround),
+            0,
+            true);
     }
 
     private void CreateEarthVoxel(Vector3Int voxelPosition)
@@ -957,6 +1038,19 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             SendOptions.SendReliable);
     }
 
+    private int GetNextDynamicRewardId()
+    {
+        int minimumRewardId = worldSize * worldSize * worldSize;
+        nextDynamicRewardId = Mathf.Max(nextDynamicRewardId, minimumRewardId);
+
+        while (rewards.ContainsKey(nextDynamicRewardId))
+        {
+            nextDynamicRewardId++;
+        }
+
+        return nextDynamicRewardId++;
+    }
+
     private void SpawnMonster(int monsterId, Vector3 position, int targetActorNumber)
     {
         int prefabIndex = GetEnemyPrefabIndex(monsterId);
@@ -1060,9 +1154,13 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
 
         PlayerStats playerStats = PlayerStats.FindForActorNumber(actorNumber);
 
+        float maximumCollectionDistance = reward.Content == VoxelContent.Energy
+            ? pickupDistance
+            : pickupMagnetDistance;
+
         if (playerStats == null || !playerStats.IsAlive ||
             (reward.Content != VoxelContent.MagicOrb &&
-             Vector3.Distance(playerStats.transform.position, reward.Position) > pickupMagnetDistance))
+             Vector3.Distance(playerStats.transform.position, reward.Position) > maximumCollectionDistance))
         {
             return;
         }
@@ -1106,6 +1204,11 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             playerStats.AddEarthDebrisOnMaster(reward.Amount);
             playerStats.PlaySoundForOwnerOnMaster(AudioCue.WormPickupEarthDebris);
         }
+        else if (reward.Content == VoxelContent.Energy)
+        {
+            playerStats.AddEnergyOnMaster(reward.Amount);
+            playerStats.PlaySoundForOwnerOnMaster(AudioCue.WormPickupEnergy);
+        }
 
         RemoveReward(rewardId);
 
@@ -1134,6 +1237,12 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         };
 
         rewards[rewardId] = reward;
+
+        if (reward.Content == VoxelContent.Energy)
+        {
+            nextDynamicRewardId = Mathf.Max(nextDynamicRewardId, rewardId + 1);
+        }
+
         CreateRewardObject(rewardId, reward);
     }
 
@@ -1289,6 +1398,7 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
             VoxelContent.Crystals => crystalPrefab,
             VoxelContent.MagicOrb => magicOrbPrefab,
             VoxelContent.EarthDebris => earthDebrisPrefab,
+            VoxelContent.Energy => energyPrefab,
             _ => null
         };
     }
@@ -1858,10 +1968,17 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
         IsGenerated = false;
         isMatchFinished = false;
         hasMagicOrbVoxel = false;
+        nextDynamicRewardId = 0;
         destroyedVoxelIds.Clear();
         rewards.Clear();
         nextEarthDebrisShotTimeByActor.Clear();
         isSpiderSurfaceNavigationReady = false;
+
+        if (energySpawnRoutine != null)
+        {
+            StopCoroutine(energySpawnRoutine);
+            energySpawnRoutine = null;
+        }
 
         if (surfaceGraphRebuildRoutine != null)
         {
@@ -1950,6 +2067,8 @@ public sealed class WorldRewardPickup : MonoBehaviour
     private VoxelContent content;
     private int finderActorNumber;
     private bool isPublic;
+    private bool isFalling;
+    private Vector3 landingPosition;
     private float nextCollectionRequestTime;
 
     public void Initialize(
@@ -1966,7 +2085,11 @@ public sealed class WorldRewardPickup : MonoBehaviour
         this.content = content;
         this.finderActorNumber = finderActorNumber;
         this.isPublic = isPublic;
-        transform.position = position;
+        landingPosition = position;
+        isFalling = content == VoxelContent.Energy;
+        transform.position = isFalling
+            ? landingPosition + (owningWorld.transform.up * owningWorld.EnergyFallHeight)
+            : landingPosition;
 
         if (visualPrefab != null)
         {
@@ -1987,6 +2110,14 @@ public sealed class WorldRewardPickup : MonoBehaviour
             {
                 collider.enabled = false;
             }
+
+            Rigidbody[] rigidbodies = visualInstance.GetComponentsInChildren<Rigidbody>();
+
+            foreach (Rigidbody rigidbody in rigidbodies)
+            {
+                rigidbody.isKinematic = true;
+                rigidbody.useGravity = false;
+            }
         }
         else
         {
@@ -2004,6 +2135,13 @@ public sealed class WorldRewardPickup : MonoBehaviour
 
     private void Update()
     {
+        UpdateFallPosition();
+
+        if (isFalling)
+        {
+            return;
+        }
+
         if (PlayerStats.LocalPlayer == null || !PlayerStats.LocalPlayer.IsAlive)
         {
             return;
@@ -2022,7 +2160,8 @@ public sealed class WorldRewardPickup : MonoBehaviour
         Transform localPlayerTransform = PlayerStats.LocalPlayer.transform;
         float distanceToPlayer = Vector3.Distance(transform.position, localPlayerTransform.position);
 
-        if (distanceToPlayer <= world.PickupMagnetDistance)
+        if (content != VoxelContent.Energy &&
+            distanceToPlayer <= world.PickupMagnetDistance)
         {
             transform.position = Vector3.MoveTowards(
                 transform.position,
@@ -2042,6 +2181,24 @@ public sealed class WorldRewardPickup : MonoBehaviour
 
         nextCollectionRequestTime = Time.time + CollectionRequestRetryInterval;
         world.RequestCollectReward(rewardId);
+    }
+
+    private void UpdateFallPosition()
+    {
+        if (!isFalling)
+        {
+            return;
+        }
+
+        transform.position = Vector3.MoveTowards(
+            transform.position,
+            landingPosition,
+            world.EnergyFallSpeed * Time.deltaTime);
+
+        if (transform.position == landingPosition)
+        {
+            isFalling = false;
+        }
     }
 
     private bool CanLocalPlayerCollect()

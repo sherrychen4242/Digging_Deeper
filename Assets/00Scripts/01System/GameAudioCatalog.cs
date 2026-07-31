@@ -36,7 +36,9 @@ public enum AudioCue
     GardenPlow,
     GardenWater,
     GardenHarvest,
-    GardenPlant
+    GardenPlant,
+
+    WormPickupEnergy
 }
 
 [Serializable]
