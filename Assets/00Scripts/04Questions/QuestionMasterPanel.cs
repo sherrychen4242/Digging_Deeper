@@ -5,6 +5,7 @@ using Photon.Realtime;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 public sealed class QuestionMasterPanel : MonoBehaviour
@@ -210,7 +211,11 @@ public sealed class QuestionMasterPanel : MonoBehaviour
 
     private void HandleMasterShortcut()
     {
-        if (QuestionRoundManager.IsAutomaticPresentationEnabled || !Input.GetKeyDown(KeyCode.Q) ||
+        bool requestedKeyboardToggle = Input.GetKeyDown(KeyCode.Q);
+        bool requestedGamepadToggle = Gamepad.current?.selectButton.wasPressedThisFrame == true;
+
+        if (QuestionRoundManager.IsAutomaticPresentationEnabled ||
+            (!requestedKeyboardToggle && !requestedGamepadToggle) ||
             IsTypingIntoInputField())
         {
             return;

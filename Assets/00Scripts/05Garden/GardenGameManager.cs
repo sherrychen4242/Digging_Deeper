@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
@@ -113,6 +114,9 @@ public sealed class GardenGameManager : MonoBehaviour
 
     private void Awake()
     {
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+
         startingGardenSize = Mathf.Max(1, startingGardenSize);
         maximumGardenSize = Mathf.Max(startingGardenSize, maximumGardenSize);
         expansionSizeStep = Mathf.Max(1, expansionSizeStep);
@@ -445,12 +449,16 @@ public sealed class GardenGameManager : MonoBehaviour
 
     private void HandlePlotClick()
     {
-        if (!Input.GetMouseButtonDown(0))
+        bool usedGamepadSelection = Gamepad.current?.buttonSouth.wasPressedThisFrame == true;
+
+        if ((!Input.GetMouseButtonDown(0) && !usedGamepadSelection) ||
+            (usedGamepadSelection && GamepadUiCursor.WasUiElementClickedThisFrame))
         {
             return;
         }
 
-        GardenPlotCell cell = GetPlotUnderPointer();
+        GardenPlotCell cell = GetPlotUnderPointer(
+            usedGamepadSelection ? GamepadUiCursor.CursorPosition : (Vector2?)null);
 
         if (cell == null)
         {
@@ -488,7 +496,7 @@ public sealed class GardenGameManager : MonoBehaviour
         RefreshCellHighlight(hoveredPlotCell);
     }
 
-    private GardenPlotCell GetPlotUnderPointer()
+    private GardenPlotCell GetPlotUnderPointer(Vector2? pointerPosition = null)
     {
         if (gardenCamera == null ||
             (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()))
@@ -496,7 +504,9 @@ public sealed class GardenGameManager : MonoBehaviour
             return null;
         }
 
-        Ray ray = gardenCamera.ScreenPointToRay(Input.mousePosition);
+        Vector2 screenPosition = pointerPosition ??
+            new Vector2(Input.mousePosition.x, Input.mousePosition.y);
+        Ray ray = gardenCamera.ScreenPointToRay(screenPosition);
         int hitCount = Physics.RaycastNonAlloc(
             ray,
             plotRaycastHits,

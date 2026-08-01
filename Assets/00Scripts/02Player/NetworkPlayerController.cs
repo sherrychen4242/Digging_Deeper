@@ -1,6 +1,7 @@
 using Photon.Pun;
 using TMPro;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 [RequireComponent(typeof(CharacterController))]
 [RequireComponent(typeof(PhotonView))]
@@ -56,12 +57,23 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
     [SerializeField] private Camera localPlayerCamera;
     [SerializeField] private float cameraFocusHeightOffset = 0.35f;
 
+    [Header("Gamepad")]
+    [SerializeField, Range(0.01f, 0.95f)] private float gamepadStickDeadzone = 0.15f;
+    [SerializeField, Min(1f)] private float gamepadLookSpeed = 180f;
+
+    [Header("Gamepad Lock-On")]
+    [SerializeField, Min(1f)] private float lockOnMaximumDistance = 30f;
+    [SerializeField, Min(1f)] private float lockOnTurnSpeed = 540f;
+    [SerializeField, Min(0f)] private float lockOnTargetHeight = 0.8f;
+
     [Header("Earth Debris")]
     [SerializeField] private Transform earthDebrisLaunchPoint;
 
     public Camera LocalPlayerCamera => localPlayerCamera;
     public Transform EarthDebrisLaunchPoint => earthDebrisLaunchPoint;
     public float DeathAnimationDuration => deathAnimationDuration;
+    public bool IsUsingGamepad => isUsingGamepad;
+    public bool HasLockedTarget => IsValidLockOnTarget(lockedTarget);
 
     private CharacterController characterController;
     private PlayerStats playerStats;
@@ -82,6 +94,9 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
     private int deathAnimationLayer = -1;
     private bool isMovingAnimation;
     private bool isDeadAnimation;
+    private bool isUsingGamepad;
+    private bool isGamepadLockOnEnabled = true;
+    private WorldMonster lockedTarget;
     private Transform nameTagTransform;
     private TextMeshPro nameTagText;
 
@@ -92,6 +107,11 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         attackingAnimationDuration = Mathf.Max(0.01f, attackingAnimationDuration);
         hitAnimationDuration = Mathf.Max(0.01f, hitAnimationDuration);
         deathAnimationDuration = Mathf.Max(0.01f, deathAnimationDuration);
+        gamepadStickDeadzone = Mathf.Clamp(gamepadStickDeadzone, 0.01f, 0.95f);
+        gamepadLookSpeed = Mathf.Max(1f, gamepadLookSpeed);
+        lockOnMaximumDistance = Mathf.Max(1f, lockOnMaximumDistance);
+        lockOnTurnSpeed = Mathf.Max(1f, lockOnTurnSpeed);
+        lockOnTargetHeight = Mathf.Max(0f, lockOnTargetHeight);
 
         if (wormAnimator == null)
         {
@@ -208,8 +228,18 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
             return;
         }
 
+        if (GamepadUiCursor.IsUiCursorActive)
+        {
+            SetMovingAnimation(false);
+            return;
+        }
+
+        UpdateGamepadLockOn();
+
         if (playerStats != null &&
-            (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1)))
+            (Input.GetKeyDown(KeyCode.Alpha1) ||
+             Input.GetKeyDown(KeyCode.Keypad1) ||
+             Gamepad.current?.buttonNorth.wasPressedThisFrame == true))
         {
             playerStats.RequestUseWater();
         }
@@ -247,9 +277,27 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         float mouseX = Input.GetAxis("Mouse X");
         float mouseY = Input.GetAxis("Mouse Y");
 
+        if (Mathf.Abs(mouseX) > Mathf.Epsilon || Mathf.Abs(mouseY) > Mathf.Epsilon)
+        {
+            isUsingGamepad = false;
+            lockedTarget = null;
+        }
+
+        if (HasLockedTarget)
+        {
+            RotateTowardsLockedTarget();
+            return;
+        }
+
+        Vector2 gamepadLookInput = GetGamepadStickInput(Gamepad.current?.rightStick.ReadValue() ?? Vector2.zero);
+
+        if (gamepadLookInput.sqrMagnitude > Mathf.Epsilon)
+        {
+            isUsingGamepad = true;
+        }
+
         float rotationAmount =
-            mouseX *
-            mouseSensitivity *
+            ((mouseX * mouseSensitivity) + (gamepadLookInput.x * gamepadLookSpeed)) *
             Time.deltaTime;
 
         transform.Rotate(UnityEngine.Vector3.up, rotationAmount);
@@ -260,8 +308,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         }
 
         float pitchAmount =
-            mouseY *
-            mouseSensitivity *
+            ((mouseY * mouseSensitivity) + (gamepadLookInput.y * gamepadLookSpeed)) *
             Time.deltaTime;
 
         cameraPitch = Mathf.Clamp(cameraPitch - pitchAmount, -maxLookAngle, maxLookAngle);
@@ -270,8 +317,14 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
 
     private void MovePlayer()
     {
-        float horizontalInput = Input.GetAxisRaw("Horizontal");
-        float verticalInput = Input.GetAxisRaw("Vertical");
+        Vector2 gamepadMovementInput = GetGamepadStickInput(
+            Gamepad.current?.leftStick.ReadValue() ?? Vector2.zero);
+        float horizontalInput = gamepadMovementInput.sqrMagnitude > Mathf.Epsilon
+            ? gamepadMovementInput.x
+            : Input.GetAxisRaw("Horizontal");
+        float verticalInput = gamepadMovementInput.sqrMagnitude > Mathf.Epsilon
+            ? gamepadMovementInput.y
+            : Input.GetAxisRaw("Vertical");
 
         UnityEngine.Vector3 horizontalMovement =
             transform.right * horizontalInput +
@@ -286,7 +339,9 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
             jumpsUsed = 0;
         }
 
-        if (Input.GetKeyDown(KeyCode.Space) && jumpsUsed < maximumJumpCount)
+        if ((Input.GetKeyDown(KeyCode.Space) ||
+             Gamepad.current?.buttonSouth.wasPressedThisFrame == true) &&
+            jumpsUsed < maximumJumpCount)
         {
             verticalVelocity = Mathf.Sqrt(jumpHeight * -2f * gravity);
             jumpsUsed++;
@@ -314,6 +369,19 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         {
             characterController.Move(stepDisplacement);
         }
+    }
+
+    public bool TryGetLockedTargetAimPoint(out Vector3 aimPoint)
+    {
+        if (!IsValidLockOnTarget(lockedTarget))
+        {
+            lockedTarget = null;
+            aimPoint = default;
+            return false;
+        }
+
+        aimPoint = lockedTarget.transform.position + (Vector3.up * lockOnTargetHeight);
+        return true;
     }
 
     public void RespawnAt(Vector3 position)
@@ -422,6 +490,203 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         {
             SetMovingAnimation(false);
         }
+    }
+
+    private void UpdateGamepadLockOn()
+    {
+        Gamepad gamepad = Gamepad.current;
+
+        if (gamepad == null)
+        {
+            return;
+        }
+
+        bool swappedTarget = gamepad.dpad.left.wasPressedThisFrame ||
+            gamepad.dpad.right.wasPressedThisFrame;
+        bool gamepadWasUsed =
+            GetGamepadStickInput(gamepad.leftStick.ReadValue()).sqrMagnitude > Mathf.Epsilon ||
+            GetGamepadStickInput(gamepad.rightStick.ReadValue()).sqrMagnitude > Mathf.Epsilon ||
+            gamepad.buttonSouth.wasPressedThisFrame ||
+            gamepad.leftTrigger.wasPressedThisFrame ||
+            gamepad.rightTrigger.wasPressedThisFrame ||
+            swappedTarget;
+
+        if (gamepad.rightStickButton.wasPressedThisFrame)
+        {
+            isGamepadLockOnEnabled = !isGamepadLockOnEnabled;
+            lockedTarget = null;
+            isUsingGamepad = true;
+            return;
+        }
+
+        if (!gamepadWasUsed && !isUsingGamepad)
+        {
+            return;
+        }
+
+        if (gamepadWasUsed)
+        {
+            NotifyGamepadInput();
+        }
+
+        if (swappedTarget)
+        {
+            isGamepadLockOnEnabled = true;
+            SwitchLockedTarget(gamepad.dpad.right.wasPressedThisFrame ? 1 : -1);
+            return;
+        }
+
+        if (isGamepadLockOnEnabled && !IsValidLockOnTarget(lockedTarget))
+        {
+            lockedTarget = FindBestLockOnTarget();
+        }
+    }
+
+    public void NotifyGamepadInput()
+    {
+        isUsingGamepad = true;
+
+        if (isGamepadLockOnEnabled && !IsValidLockOnTarget(lockedTarget))
+        {
+            lockedTarget = FindBestLockOnTarget();
+        }
+    }
+
+    private void RotateTowardsLockedTarget()
+    {
+        if (!TryGetLockedTargetAimPoint(out Vector3 aimPoint))
+        {
+            return;
+        }
+
+        Vector3 cameraPosition = localPlayerCamera != null
+            ? localPlayerCamera.transform.position
+            : transform.position;
+        Vector3 directionToTarget = aimPoint - cameraPosition;
+        Vector3 horizontalDirection = Vector3.ProjectOnPlane(directionToTarget, Vector3.up);
+
+        if (horizontalDirection.sqrMagnitude > Mathf.Epsilon)
+        {
+            Quaternion targetRotation = Quaternion.LookRotation(horizontalDirection.normalized, Vector3.up);
+            transform.rotation = Quaternion.RotateTowards(
+                transform.rotation,
+                targetRotation,
+                lockOnTurnSpeed * Time.deltaTime);
+        }
+
+        if (localPlayerCamera == null)
+        {
+            return;
+        }
+
+        float horizontalDistance = horizontalDirection.magnitude;
+        float desiredPitch = -Mathf.Atan2(directionToTarget.y, horizontalDistance) * Mathf.Rad2Deg;
+        cameraPitch = Mathf.MoveTowardsAngle(
+            cameraPitch,
+            Mathf.Clamp(desiredPitch, -maxLookAngle, maxLookAngle),
+            lockOnTurnSpeed * Time.deltaTime);
+        localPlayerCamera.transform.localRotation = Quaternion.Euler(cameraPitch, 0f, 0f);
+    }
+
+    private void SwitchLockedTarget(int direction)
+    {
+        if (!IsValidLockOnTarget(lockedTarget))
+        {
+            lockedTarget = FindBestLockOnTarget();
+            return;
+        }
+
+        Vector3 origin = localPlayerCamera != null
+            ? localPlayerCamera.transform.position
+            : transform.position;
+        Vector3 currentDirection = Vector3.ProjectOnPlane(
+            lockedTarget.transform.position - origin,
+            Vector3.up);
+
+        if (currentDirection.sqrMagnitude <= Mathf.Epsilon)
+        {
+            lockedTarget = FindBestLockOnTarget();
+            return;
+        }
+
+        WorldMonster nextTarget = null;
+        float smallestAngle = float.PositiveInfinity;
+
+        foreach (WorldMonster candidate in UnityEngine.Object.FindObjectsByType<WorldMonster>(
+                     FindObjectsSortMode.None))
+        {
+            if (!IsValidLockOnTarget(candidate) || candidate == lockedTarget)
+            {
+                continue;
+            }
+
+            Vector3 candidateDirection = Vector3.ProjectOnPlane(
+                candidate.transform.position - origin,
+                Vector3.up);
+
+            if (candidateDirection.sqrMagnitude <= Mathf.Epsilon)
+            {
+                continue;
+            }
+
+            float angle = Vector3.SignedAngle(
+                currentDirection,
+                candidateDirection,
+                Vector3.up);
+            float directionalAngle = direction > 0
+                ? (angle > 0f ? angle : angle + 360f)
+                : (angle < 0f ? -angle : 360f - angle);
+
+            if (directionalAngle < smallestAngle)
+            {
+                smallestAngle = directionalAngle;
+                nextTarget = candidate;
+            }
+        }
+
+        if (nextTarget != null)
+        {
+            lockedTarget = nextTarget;
+        }
+    }
+
+    private WorldMonster FindBestLockOnTarget()
+    {
+        WorldMonster closestTarget = null;
+        float closestDistanceSquared = float.PositiveInfinity;
+
+        foreach (WorldMonster candidate in UnityEngine.Object.FindObjectsByType<WorldMonster>(
+                     FindObjectsSortMode.None))
+        {
+            if (!IsValidLockOnTarget(candidate))
+            {
+                continue;
+            }
+
+            float distanceSquared = (candidate.transform.position - transform.position).sqrMagnitude;
+
+            if (distanceSquared < closestDistanceSquared)
+            {
+                closestDistanceSquared = distanceSquared;
+                closestTarget = candidate;
+            }
+        }
+
+        return closestTarget;
+    }
+
+    private bool IsValidLockOnTarget(WorldMonster target)
+    {
+        return target != null && target.isActiveAndEnabled && target.IsAlive && !target.IsDying &&
+            (target.transform.position - transform.position).sqrMagnitude <=
+            lockOnMaximumDistance * lockOnMaximumDistance;
+    }
+
+    private Vector2 GetGamepadStickInput(Vector2 stickInput)
+    {
+        return stickInput.sqrMagnitude >= gamepadStickDeadzone * gamepadStickDeadzone
+            ? stickInput
+            : Vector2.zero;
     }
 
     [PunRPC]

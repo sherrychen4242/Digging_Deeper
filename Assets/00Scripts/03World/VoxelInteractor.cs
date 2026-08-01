@@ -1,6 +1,7 @@
 using Photon.Pun;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 
 [DisallowMultipleComponent]
 [RequireComponent(typeof(NetworkPlayerController))]
@@ -74,6 +75,12 @@ public sealed class VoxelInteractor : MonoBehaviourPun
             return;
         }
 
+        if (GamepadUiCursor.IsUiCursorActive)
+        {
+            SetTarget(false, default, default, world);
+            return;
+        }
+
         Ray ray = playerController.LocalPlayerCamera.ViewportPointToRay(
             new Vector3(0.5f, 0.5f, 0f));
 
@@ -96,11 +103,24 @@ public sealed class VoxelInteractor : MonoBehaviourPun
 
         SetTarget(hitVoxel, voxelPosition, highlightPosition, world);
 
-        if (Input.GetMouseButtonDown(1) && !IsPointerOverUi())
+        Gamepad gamepad = Gamepad.current;
+        bool isPointerOverUi = IsPointerOverUi();
+        bool usedLeftTrigger = gamepad?.leftTrigger.wasPressedThisFrame == true;
+        bool usedRightTrigger = gamepad?.rightTrigger.wasPressedThisFrame == true;
+
+        if (usedLeftTrigger || usedRightTrigger)
+        {
+            playerController.NotifyGamepadInput();
+        }
+
+        if ((Input.GetMouseButtonDown(1) || usedRightTrigger) &&
+            !isPointerOverUi)
         {
             Transform launchPoint = playerController.EarthDebrisLaunchPoint;
             Vector3 earthDebrisOrigin = launchPoint != null ? launchPoint.position : ray.origin;
-            Vector3 aimPoint = GetEarthDebrisAimPoint(ray);
+            Vector3 aimPoint = playerController.TryGetLockedTargetAimPoint(out Vector3 lockedAimPoint)
+                ? lockedAimPoint
+                : GetEarthDebrisAimPoint(ray);
             Vector3 earthDebrisDirection = aimPoint - earthDebrisOrigin;
 
             world.RequestFireEarthDebris(
@@ -110,7 +130,9 @@ public sealed class VoxelInteractor : MonoBehaviourPun
                     : ray.direction);
         }
 
-        if (!hasTarget || !Input.GetMouseButtonDown(0) || IsPointerOverUi())
+        if (!hasTarget ||
+            (!Input.GetMouseButtonDown(0) && !usedLeftTrigger) ||
+            isPointerOverUi)
         {
             return;
         }

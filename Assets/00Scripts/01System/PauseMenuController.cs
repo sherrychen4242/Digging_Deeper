@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 [DisallowMultipleComponent]
@@ -19,6 +20,7 @@ public sealed class PauseMenuController : MonoBehaviour
     [SerializeField] private bool pauseGameplayWhenOpen = true;
     [SerializeField] private bool allowKeyboardToggle = true;
     [SerializeField] private KeyCode toggleKey = KeyCode.Escape;
+    [SerializeField] private bool allowGamepadToggle = true;
 
     private bool isMenuOpen;
     private bool listenersBound;
@@ -65,7 +67,11 @@ public sealed class PauseMenuController : MonoBehaviour
             EnsureMenuCursorVisible();
         }
 
-        if (!allowKeyboardToggle || !Input.GetKeyDown(toggleKey))
+        bool requestedKeyboardToggle = allowKeyboardToggle && Input.GetKeyDown(toggleKey);
+        bool requestedGamepadToggle = allowGamepadToggle &&
+            Gamepad.current?.startButton.wasPressedThisFrame == true;
+
+        if (!requestedKeyboardToggle && !requestedGamepadToggle)
         {
             return;
         }

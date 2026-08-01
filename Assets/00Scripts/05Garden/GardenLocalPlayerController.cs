@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 [DisallowMultipleComponent]
 [RequireComponent(typeof(CharacterController))]
@@ -22,8 +23,14 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
     [Header("Movement")]
     [SerializeField, Min(1f)] private float turnSpeed = 540f;
 
+    [Header("Gamepad")]
+    [SerializeField, Range(0.01f, 0.95f)] private float gamepadStickDeadzone = 0.15f;
+    [SerializeField, Min(1f)] private float gamepadLookSpeed = 180f;
+
     [Header("Worm Animation")]
     [SerializeField] private Animator wormAnimator;
+
+    private static GardenLocalPlayerController activeController;
 
     private CharacterController characterController;
     private Camera playerCamera;
@@ -36,15 +43,21 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
     private float cameraYaw;
 
     public float InteractionDistance { get; private set; } = 3f;
+    public static bool IsGamepadCameraOrbitActive =>
+        activeController != null && activeController.isActiveAndEnabled &&
+        Gamepad.current != null && Gamepad.current.rightShoulder.isPressed;
 
     private void Awake()
     {
+        activeController = this;
         characterController = GetComponent<CharacterController>();
         defaultCameraDistance = Mathf.Max(0.1f, defaultCameraDistance);
         lookSensitivity = Mathf.Max(0.01f, lookSensitivity);
         maximumLookAngle = Mathf.Clamp(maximumLookAngle, 1f, 89f);
         initialLookPitch = Mathf.Clamp(initialLookPitch, -maximumLookAngle, maximumLookAngle);
         turnSpeed = Mathf.Max(1f, turnSpeed);
+        gamepadStickDeadzone = Mathf.Clamp(gamepadStickDeadzone, 0.01f, 0.95f);
+        gamepadLookSpeed = Mathf.Max(1f, gamepadLookSpeed);
 
         if (wormAnimator == null)
         {
@@ -165,13 +178,29 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
 
     private void UpdateCameraOrbit()
     {
-        if (!Input.GetMouseButton(1))
+        bool isMouseOrbiting = Input.GetMouseButton(1);
+        Gamepad gamepad = Gamepad.current;
+        bool isGamepadOrbiting = gamepad != null && gamepad.rightShoulder.isPressed;
+
+        if (!isMouseOrbiting && !isGamepadOrbiting)
         {
             return;
         }
 
-        float yaw = Input.GetAxis("Mouse X") * lookSensitivity;
-        float pitch = Input.GetAxis("Mouse Y") * lookSensitivity;
+        float yaw = isMouseOrbiting ? Input.GetAxis("Mouse X") * lookSensitivity : 0f;
+        float pitch = isMouseOrbiting ? Input.GetAxis("Mouse Y") * lookSensitivity : 0f;
+
+        if (isGamepadOrbiting)
+        {
+            Vector2 stickInput = gamepad.rightStick.ReadValue();
+
+            if (stickInput.sqrMagnitude >= gamepadStickDeadzone * gamepadStickDeadzone)
+            {
+                yaw += stickInput.x * gamepadLookSpeed * Time.deltaTime;
+                pitch += stickInput.y * gamepadLookSpeed * Time.deltaTime;
+            }
+        }
+
         cameraYaw += yaw;
         cameraPitch = Mathf.Clamp(cameraPitch - pitch, -maximumLookAngle, maximumLookAngle);
     }
@@ -276,6 +305,14 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
         if (wormAnimator != null)
         {
             wormAnimator.SetBool(parameterHash, value);
+        }
+    }
+
+    private void OnDestroy()
+    {
+        if (activeController == this)
+        {
+            activeController = null;
         }
     }
 }
