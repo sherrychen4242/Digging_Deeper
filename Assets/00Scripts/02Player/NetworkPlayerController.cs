@@ -73,7 +73,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
     public Transform EarthDebrisLaunchPoint => earthDebrisLaunchPoint;
     public float DeathAnimationDuration => deathAnimationDuration;
     public bool IsUsingGamepad => isUsingGamepad;
-    public bool HasLockedTarget => IsValidLockOnTarget(lockedTarget);
+    public bool HasLockedTarget => IsControllerLockOnActive;
 
     private CharacterController characterController;
     private PlayerStats playerStats;
@@ -97,6 +97,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
     private bool isUsingGamepad;
     private bool isGamepadLockOnEnabled = true;
     private WorldMonster lockedTarget;
+    private EnemyLockOnIndicator lockOnIndicator;
     private Transform nameTagTransform;
     private TextMeshPro nameTagText;
 
@@ -234,6 +235,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
             return;
         }
 
+        UpdateInputMode();
         UpdateGamepadLockOn();
 
         if (playerStats != null &&
@@ -249,6 +251,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
 
         if (Input.GetKeyDown(KeyCode.Escape))
         {
+            NotifyKeyboardMouseInput();
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
         }
@@ -270,6 +273,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
     private void LateUpdate()
     {
         UpdateNameTag();
+        UpdateLockOnIndicator();
     }
 
     private void RotatePlayer()
@@ -279,8 +283,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
 
         if (Mathf.Abs(mouseX) > Mathf.Epsilon || Mathf.Abs(mouseY) > Mathf.Epsilon)
         {
-            isUsingGamepad = false;
-            lockedTarget = null;
+            NotifyKeyboardMouseInput();
         }
 
         if (HasLockedTarget)
@@ -373,9 +376,9 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
 
     public bool TryGetLockedTargetAimPoint(out Vector3 aimPoint)
     {
-        if (!IsValidLockOnTarget(lockedTarget))
+        if (!HasLockedTarget)
         {
-            lockedTarget = null;
+            SetLockedTarget(null);
             aimPoint = default;
             return false;
         }
@@ -498,6 +501,8 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
 
         if (gamepad == null)
         {
+            isUsingGamepad = false;
+            SetLockedTarget(null);
             return;
         }
 
@@ -507,6 +512,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
             GetGamepadStickInput(gamepad.leftStick.ReadValue()).sqrMagnitude > Mathf.Epsilon ||
             GetGamepadStickInput(gamepad.rightStick.ReadValue()).sqrMagnitude > Mathf.Epsilon ||
             gamepad.buttonSouth.wasPressedThisFrame ||
+            gamepad.buttonNorth.wasPressedThisFrame ||
             gamepad.leftTrigger.wasPressedThisFrame ||
             gamepad.rightTrigger.wasPressedThisFrame ||
             swappedTarget;
@@ -514,8 +520,10 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         if (gamepad.rightStickButton.wasPressedThisFrame)
         {
             isGamepadLockOnEnabled = !isGamepadLockOnEnabled;
-            lockedTarget = null;
             isUsingGamepad = true;
+
+            SetLockedTarget(
+                isGamepadLockOnEnabled ? FindBestLockOnTarget() : null);
             return;
         }
 
@@ -538,18 +546,29 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
 
         if (isGamepadLockOnEnabled && !IsValidLockOnTarget(lockedTarget))
         {
-            lockedTarget = FindBestLockOnTarget();
+            SetLockedTarget(FindBestLockOnTarget());
         }
     }
 
     public void NotifyGamepadInput()
     {
+        if (Gamepad.current == null)
+        {
+            return;
+        }
+
         isUsingGamepad = true;
 
         if (isGamepadLockOnEnabled && !IsValidLockOnTarget(lockedTarget))
         {
-            lockedTarget = FindBestLockOnTarget();
+            SetLockedTarget(FindBestLockOnTarget());
         }
+    }
+
+    public void NotifyKeyboardMouseInput()
+    {
+        isUsingGamepad = false;
+        SetLockedTarget(null);
     }
 
     private void RotateTowardsLockedTarget()
@@ -592,7 +611,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
     {
         if (!IsValidLockOnTarget(lockedTarget))
         {
-            lockedTarget = FindBestLockOnTarget();
+            SetLockedTarget(FindBestLockOnTarget());
             return;
         }
 
@@ -605,7 +624,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
 
         if (currentDirection.sqrMagnitude <= Mathf.Epsilon)
         {
-            lockedTarget = FindBestLockOnTarget();
+            SetLockedTarget(FindBestLockOnTarget());
             return;
         }
 
@@ -646,7 +665,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
 
         if (nextTarget != null)
         {
-            lockedTarget = nextTarget;
+            SetLockedTarget(nextTarget);
         }
     }
 
@@ -680,6 +699,50 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         return target != null && target.isActiveAndEnabled && target.IsAlive && !target.IsDying &&
             (target.transform.position - transform.position).sqrMagnitude <=
             lockOnMaximumDistance * lockOnMaximumDistance;
+    }
+
+    private bool IsControllerLockOnActive =>
+        isUsingGamepad &&
+        isGamepadLockOnEnabled &&
+        Gamepad.current != null &&
+        IsValidLockOnTarget(lockedTarget);
+
+    private void UpdateInputMode()
+    {
+        Keyboard keyboard = Keyboard.current;
+        Mouse mouse = Mouse.current;
+        bool usedKeyboard = keyboard != null && keyboard.anyKey.wasPressedThisFrame;
+        bool usedMouse = mouse != null &&
+            (mouse.leftButton.wasPressedThisFrame ||
+             mouse.rightButton.wasPressedThisFrame ||
+             mouse.middleButton.wasPressedThisFrame ||
+             mouse.delta.ReadValue().sqrMagnitude > Mathf.Epsilon);
+
+        if (usedKeyboard || usedMouse)
+        {
+            NotifyKeyboardMouseInput();
+        }
+    }
+
+    private void SetLockedTarget(WorldMonster target)
+    {
+        lockedTarget = target;
+    }
+
+    private void UpdateLockOnIndicator()
+    {
+        if (!photonView.IsMine || !HasLockedTarget)
+        {
+            lockOnIndicator?.SetTarget(null, null);
+            return;
+        }
+
+        if (lockOnIndicator == null)
+        {
+            lockOnIndicator = new EnemyLockOnIndicator();
+        }
+
+        lockOnIndicator.SetTarget(lockedTarget, localPlayerCamera);
     }
 
     private Vector2 GetGamepadStickInput(Vector2 stickInput)
@@ -1014,9 +1077,170 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
 
     private void OnDestroy()
     {
+        lockOnIndicator?.Dispose();
+
         if (photonView != null && photonView.IsMine)
         {
             AudioManager.StopLoopingSound(AudioCue.WormMovement);
         }
+    }
+}
+
+public sealed class EnemyLockOnIndicator
+{
+    private const float MinimumSize = 0.8f;
+    private const float MaximumSize = 2.4f;
+    private const float LineWidth = 0.04f;
+    private static readonly Vector3[][] CornerPoints =
+    {
+        new[]
+        {
+            new Vector3(-0.5f, 0.22f, 0f),
+            new Vector3(-0.5f, 0.5f, 0f),
+            new Vector3(-0.22f, 0.5f, 0f)
+        },
+        new[]
+        {
+            new Vector3(0.22f, 0.5f, 0f),
+            new Vector3(0.5f, 0.5f, 0f),
+            new Vector3(0.5f, 0.22f, 0f)
+        },
+        new[]
+        {
+            new Vector3(0.5f, -0.22f, 0f),
+            new Vector3(0.5f, -0.5f, 0f),
+            new Vector3(0.22f, -0.5f, 0f)
+        },
+        new[]
+        {
+            new Vector3(-0.22f, -0.5f, 0f),
+            new Vector3(-0.5f, -0.5f, 0f),
+            new Vector3(-0.5f, -0.22f, 0f)
+        }
+    };
+
+    private readonly GameObject indicatorObject;
+    private readonly Material indicatorMaterial;
+
+    public EnemyLockOnIndicator()
+    {
+        indicatorObject = new GameObject("EnemyLockOnIndicator");
+        indicatorMaterial = CreateIndicatorMaterial();
+
+        for (int cornerIndex = 0; cornerIndex < CornerPoints.Length; cornerIndex++)
+        {
+            GameObject cornerObject = new GameObject($"Corner_{cornerIndex}");
+            cornerObject.transform.SetParent(indicatorObject.transform, false);
+
+            LineRenderer lineRenderer = cornerObject.AddComponent<LineRenderer>();
+            lineRenderer.useWorldSpace = false;
+            lineRenderer.positionCount = CornerPoints[cornerIndex].Length;
+            lineRenderer.startWidth = LineWidth;
+            lineRenderer.endWidth = LineWidth;
+            lineRenderer.startColor = new Color(0.12f, 0.9f, 1f, 1f);
+            lineRenderer.endColor = new Color(0.12f, 0.9f, 1f, 1f);
+            lineRenderer.alignment = LineAlignment.TransformZ;
+            lineRenderer.numCapVertices = 2;
+            lineRenderer.numCornerVertices = 2;
+            lineRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            lineRenderer.receiveShadows = false;
+            lineRenderer.sortingOrder = 100;
+
+            if (indicatorMaterial != null)
+            {
+                lineRenderer.material = indicatorMaterial;
+            }
+
+            lineRenderer.SetPositions(CornerPoints[cornerIndex]);
+        }
+
+        indicatorObject.SetActive(false);
+    }
+
+    public void SetTarget(WorldMonster target, Camera viewerCamera)
+    {
+        if (target == null)
+        {
+            indicatorObject.SetActive(false);
+            return;
+        }
+
+        Bounds targetBounds = GetTargetBounds(target);
+        Vector3 targetCenter = targetBounds.center;
+        float targetSize = Mathf.Clamp(
+            Mathf.Max(targetBounds.size.x, targetBounds.size.y, targetBounds.size.z) * 0.8f,
+            MinimumSize,
+            MaximumSize);
+        Camera resolvedCamera = viewerCamera != null ? viewerCamera : Camera.main;
+        Vector3 directionToCamera = resolvedCamera != null
+            ? resolvedCamera.transform.position - targetCenter
+            : Vector3.forward;
+
+        if (directionToCamera.sqrMagnitude <= Mathf.Epsilon)
+        {
+            directionToCamera = Vector3.forward;
+        }
+
+        directionToCamera.Normalize();
+        Vector3 upDirection = Mathf.Abs(Vector3.Dot(directionToCamera, Vector3.up)) > 0.99f
+            ? Vector3.forward
+            : Vector3.up;
+        indicatorObject.transform.SetPositionAndRotation(
+            targetCenter + (directionToCamera * Mathf.Max(0.03f, targetSize * 0.04f)),
+            Quaternion.LookRotation(directionToCamera, upDirection));
+        indicatorObject.transform.localScale = Vector3.one * targetSize;
+        indicatorObject.SetActive(true);
+    }
+
+    public void Dispose()
+    {
+        if (indicatorObject != null)
+        {
+            Object.Destroy(indicatorObject);
+        }
+
+        if (indicatorMaterial != null)
+        {
+            Object.Destroy(indicatorMaterial);
+        }
+    }
+
+    private static Bounds GetTargetBounds(WorldMonster target)
+    {
+        Renderer[] renderers = target.GetComponentsInChildren<Renderer>(true);
+        Bounds bounds = new Bounds(target.transform.position, Vector3.one);
+        bool hasRenderer = false;
+
+        foreach (Renderer renderer in renderers)
+        {
+            if (!renderer.enabled || !renderer.gameObject.activeInHierarchy)
+            {
+                continue;
+            }
+
+            if (hasRenderer)
+            {
+                bounds.Encapsulate(renderer.bounds);
+            }
+            else
+            {
+                bounds = renderer.bounds;
+                hasRenderer = true;
+            }
+        }
+
+        return bounds;
+    }
+
+    private static Material CreateIndicatorMaterial()
+    {
+        Shader shader = Shader.Find("Sprites/Default");
+
+        if (shader == null)
+        {
+            shader = Shader.Find("Universal Render Pipeline/Unlit");
+        }
+
+        return shader != null ? new Material(shader) : null;
     }
 }

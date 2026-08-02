@@ -105,20 +105,28 @@ public sealed class VoxelInteractor : MonoBehaviourPun
 
         Gamepad gamepad = Gamepad.current;
         bool isPointerOverUi = IsPointerOverUi();
+        bool usedMouseDig = Input.GetMouseButtonDown(0);
+        bool usedMouseFire = Input.GetMouseButtonDown(1);
         bool usedLeftTrigger = gamepad?.leftTrigger.wasPressedThisFrame == true;
         bool usedRightTrigger = gamepad?.rightTrigger.wasPressedThisFrame == true;
+
+        if (usedMouseDig || usedMouseFire)
+        {
+            playerController.NotifyKeyboardMouseInput();
+        }
 
         if (usedLeftTrigger || usedRightTrigger)
         {
             playerController.NotifyGamepadInput();
         }
 
-        if ((Input.GetMouseButtonDown(1) || usedRightTrigger) &&
+        if ((usedMouseFire || usedRightTrigger) &&
             !isPointerOverUi)
         {
             Transform launchPoint = playerController.EarthDebrisLaunchPoint;
             Vector3 earthDebrisOrigin = launchPoint != null ? launchPoint.position : ray.origin;
-            Vector3 aimPoint = playerController.TryGetLockedTargetAimPoint(out Vector3 lockedAimPoint)
+            Vector3 aimPoint = usedRightTrigger &&
+                playerController.TryGetLockedTargetAimPoint(out Vector3 lockedAimPoint)
                 ? lockedAimPoint
                 : GetEarthDebrisAimPoint(ray);
             Vector3 earthDebrisDirection = aimPoint - earthDebrisOrigin;
@@ -131,7 +139,7 @@ public sealed class VoxelInteractor : MonoBehaviourPun
         }
 
         if (!hasTarget ||
-            (!Input.GetMouseButtonDown(0) && !usedLeftTrigger) ||
+            (!usedMouseDig && !usedLeftTrigger) ||
             isPointerOverUi)
         {
             return;

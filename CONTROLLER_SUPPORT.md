@@ -32,6 +32,6 @@ Whenever the game releases the cursor for a menu, question panel, or other UI, t
 
 ## Lock-On Behavior
 
-The first controller input automatically locks the nearest living enemy within 30 meters. The player and camera rotate toward that enemy. Lock-on changes automatically when the target dies or leaves range. Moving the mouse clears controller lock-on; pressing `R3` lets a controller player deliberately disable or restore it.
+Lock-on is active only while using a controller. The first controller input automatically locks the nearest living enemy within 30 meters, and a cyan bracket reticle identifies the selected enemy. The player and camera rotate toward that enemy. Lock-on changes automatically when the target dies or leaves range. Any keyboard or mouse input clears the controller lock-on; pressing `R3` lets a controller player deliberately disable or restore it.
 
 The reset and resource-grant shortcuts (`R`, `0`, `N`, `M`, and `B`) are development/testing controls and intentionally remain keyboard-only.
