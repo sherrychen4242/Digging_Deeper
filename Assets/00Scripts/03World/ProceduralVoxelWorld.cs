@@ -143,6 +143,33 @@ public sealed class ProceduralVoxelWorld : MonoBehaviourPunCallbacks, IOnEventCa
     public bool IsGenerated { get; private set; }
     public bool ResourceGrantShortcutsEnabled => resourceGrantShortcutsEnabled;
 
+    public bool TryGetMagicOrbGuidePosition(out Vector3 position)
+    {
+        position = default;
+
+        if (!IsGenerated || isMatchFinished)
+        {
+            return false;
+        }
+
+        foreach (RewardState reward in rewards.Values)
+        {
+            if (reward.Content == VoxelContent.MagicOrb)
+            {
+                position = reward.Position;
+                return true;
+            }
+        }
+
+        if (!hasMagicOrbVoxel)
+        {
+            return false;
+        }
+
+        position = GetVoxelCenter(magicOrbVoxelPosition);
+        return true;
+    }
+
     private GameObject[] earthVoxelObjects;
     private readonly HashSet<int> destroyedVoxelIds = new HashSet<int>();
     private readonly Dictionary<int, RewardState> rewards = new Dictionary<int, RewardState>();

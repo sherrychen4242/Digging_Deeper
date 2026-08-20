@@ -103,6 +103,7 @@ public sealed class GardenGameManager : MonoBehaviour
     private int currentGardenSize;
     private int currentExpansionLevel;
     private GardenLocalPlayerController gardenPlayerController;
+    private GardenMobileControls gardenMobileControls;
     private GardenPlotCell hoveredPlotCell;
 
     private static readonly Color SelectedButtonOutlineColor =
@@ -145,6 +146,7 @@ public sealed class GardenGameManager : MonoBehaviour
         LoadPersistedPlots();
         BuildGrid();
         EnsureLocalPlayer();
+        EnsureMobileControls();
         EnsureUi();
         BindUi();
         RebuildDynamicUi();
@@ -217,6 +219,29 @@ public sealed class GardenGameManager : MonoBehaviour
         selectedCropId = null;
         RefreshSelectionHighlights();
         SetStatus("Harvest selected. Click a fully grown crop to collect it.");
+    }
+
+    public string GetMobileActionLabel()
+    {
+        switch (interactionMode)
+        {
+            case GardenInteractionMode.Plow:
+                return "PLOW";
+            case GardenInteractionMode.Plant:
+                return "PLANT";
+            case GardenInteractionMode.Water:
+                return "WATER";
+            case GardenInteractionMode.Harvest:
+                return "HARVEST";
+            default:
+                return "ACTION";
+        }
+    }
+
+    public bool TryInteractAtScreenPosition(Vector2 screenPosition)
+    {
+        GardenPlotCell cell = GetPlotUnderPointer(screenPosition, true);
+        return TryInteractWithPlot(cell);
     }
 
     public void SelectSeed(string cropId)
@@ -397,6 +422,25 @@ public sealed class GardenGameManager : MonoBehaviour
                 : new Vector3(0f, 0f, -((gridDepth - 1) * cellSize * 0.5f));
             gardenPlayerController.Teleport(spawnPosition);
         }
+
+        gardenMobileControls?.Configure(this, gardenPlayerController);
+    }
+
+    private void EnsureMobileControls()
+    {
+        if (!MobileGameplayControls.ShouldShowForCurrentDevice())
+        {
+            return;
+        }
+
+        gardenMobileControls = FindFirstObjectByType<GardenMobileControls>();
+
+        if (gardenMobileControls == null)
+        {
+            gardenMobileControls = gameObject.AddComponent<GardenMobileControls>();
+        }
+
+        gardenMobileControls.Configure(this, gardenPlayerController);
     }
 
     private void CreateFallbackMaterials()
@@ -457,33 +501,24 @@ public sealed class GardenGameManager : MonoBehaviour
             return;
         }
 
-        GardenPlotCell cell = GetPlotUnderPointer(
-            usedGamepadSelection ? GamepadUiCursor.CursorPosition : (Vector2?)null);
-
-        if (cell == null)
+        if (!usedGamepadSelection && gardenMobileControls != null && gardenMobileControls.IsActive)
         {
             return;
         }
 
-        if (!IsWithinGardenInteractionRange(cell))
-        {
-            SetStatus($"Move closer to this plot. Interaction range: {gardenInteractionDistance:0.0}.");
-            return;
-        }
-
-        GardenPlotCell previouslySelectedCell = selectedPlotCoordinate.HasValue
-            ? GetPlotCell(selectedPlotCoordinate.Value)
-            : null;
-        selectedPlotCoordinate = cell.Coordinate;
-        RefreshCellHighlight(previouslySelectedCell);
-        RefreshCellHighlight(cell);
-        RefreshPlotTime();
-        HandlePlotInteraction(cell);
+        Vector2 screenPosition = usedGamepadSelection
+            ? GamepadUiCursor.CursorPosition
+            : new Vector2(Input.mousePosition.x, Input.mousePosition.y);
+        TryInteractAtScreenPosition(screenPosition);
     }
 
     private void UpdateHoveredPlot()
     {
-        GardenPlotCell nextHoveredCell = GetPlotUnderPointer();
+        bool isUsingMobileControls = gardenMobileControls != null && gardenMobileControls.IsActive;
+        Vector2? screenPosition = isUsingMobileControls
+            ? gardenMobileControls.ActionTargetScreenPosition
+            : null;
+        GardenPlotCell nextHoveredCell = GetPlotUnderPointer(screenPosition, isUsingMobileControls);
 
         if (ReferenceEquals(hoveredPlotCell, nextHoveredCell))
         {
@@ -496,10 +531,12 @@ public sealed class GardenGameManager : MonoBehaviour
         RefreshCellHighlight(hoveredPlotCell);
     }
 
-    private GardenPlotCell GetPlotUnderPointer(Vector2? pointerPosition = null)
+    private GardenPlotCell GetPlotUnderPointer(
+        Vector2? pointerPosition = null,
+        bool ignoreUi = false)
     {
         if (gardenCamera == null ||
-            (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()))
+            (!ignoreUi && EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()))
         {
             return null;
         }
@@ -544,6 +581,30 @@ public sealed class GardenGameManager : MonoBehaviour
         distance.y = 0f;
         return distance.sqrMagnitude <=
             gardenPlayerController.InteractionDistance * gardenPlayerController.InteractionDistance;
+    }
+
+    private bool TryInteractWithPlot(GardenPlotCell cell)
+    {
+        if (cell == null)
+        {
+            return false;
+        }
+
+        if (!IsWithinGardenInteractionRange(cell))
+        {
+            SetStatus($"Move closer to this plot. Interaction range: {gardenInteractionDistance:0.0}.");
+            return false;
+        }
+
+        GardenPlotCell previouslySelectedCell = selectedPlotCoordinate.HasValue
+            ? GetPlotCell(selectedPlotCoordinate.Value)
+            : null;
+        selectedPlotCoordinate = cell.Coordinate;
+        RefreshCellHighlight(previouslySelectedCell);
+        RefreshCellHighlight(cell);
+        RefreshPlotTime();
+        HandlePlotInteraction(cell);
+        return true;
     }
 
     private void HandlePlotInteraction(GardenPlotCell cell)

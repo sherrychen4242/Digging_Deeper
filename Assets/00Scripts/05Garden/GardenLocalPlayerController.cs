@@ -23,6 +23,9 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
     [Header("Movement")]
     [SerializeField, Min(1f)] private float turnSpeed = 540f;
 
+    [Header("Touch")]
+    [SerializeField, Min(0.01f)] private float touchLookSensitivity = 0.18f;
+
     [Header("Gamepad")]
     [SerializeField, Range(0.01f, 0.95f)] private float gamepadStickDeadzone = 0.15f;
     [SerializeField, Min(1f)] private float gamepadLookSpeed = 180f;
@@ -41,6 +44,7 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
     private float cameraDistance;
     private float cameraPitch;
     private float cameraYaw;
+    private GardenMobileControls mobileControls;
 
     public float InteractionDistance { get; private set; } = 3f;
     public static bool IsGamepadCameraOrbitActive =>
@@ -56,6 +60,7 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
         maximumLookAngle = Mathf.Clamp(maximumLookAngle, 1f, 89f);
         initialLookPitch = Mathf.Clamp(initialLookPitch, -maximumLookAngle, maximumLookAngle);
         turnSpeed = Mathf.Max(1f, turnSpeed);
+        touchLookSensitivity = Mathf.Max(0.01f, touchLookSensitivity);
         gamepadStickDeadzone = Mathf.Clamp(gamepadStickDeadzone, 0.01f, 0.95f);
         gamepadLookSpeed = Mathf.Max(1f, gamepadLookSpeed);
 
@@ -121,6 +126,11 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
         PlayActionAnimation(IsPlantingHash);
     }
 
+    public void SetMobileControls(GardenMobileControls controls)
+    {
+        mobileControls = controls;
+    }
+
     private void Update()
     {
         if (characterController == null)
@@ -131,8 +141,18 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
 
         UpdateCameraOrbit();
 
-        float horizontalInput = Input.GetAxisRaw("Horizontal");
-        float verticalInput = Input.GetAxisRaw("Vertical");
+        Vector2 movementInput = new Vector2(
+            Input.GetAxisRaw("Horizontal"),
+            Input.GetAxisRaw("Vertical"));
+
+        if (mobileControls != null && mobileControls.IsActive)
+        {
+            movementInput += mobileControls.Movement;
+        }
+
+        movementInput = Vector2.ClampMagnitude(movementInput, 1f);
+        float horizontalInput = movementInput.x;
+        float verticalInput = movementInput.y;
         Vector3 cameraForward = playerCamera != null
             ? Quaternion.Euler(0f, cameraYaw, 0f) * Vector3.forward
             : transform.forward;
@@ -181,14 +201,20 @@ public sealed class GardenLocalPlayerController : MonoBehaviour
         bool isMouseOrbiting = Input.GetMouseButton(1);
         Gamepad gamepad = Gamepad.current;
         bool isGamepadOrbiting = gamepad != null && gamepad.rightShoulder.isPressed;
+        Vector2 touchLookDelta = mobileControls != null && mobileControls.IsActive
+            ? mobileControls.LookDelta
+            : Vector2.zero;
+        bool isTouchOrbiting = touchLookDelta.sqrMagnitude > Mathf.Epsilon;
 
-        if (!isMouseOrbiting && !isGamepadOrbiting)
+        if (!isMouseOrbiting && !isGamepadOrbiting && !isTouchOrbiting)
         {
             return;
         }
 
         float yaw = isMouseOrbiting ? Input.GetAxis("Mouse X") * lookSensitivity : 0f;
         float pitch = isMouseOrbiting ? Input.GetAxis("Mouse Y") * lookSensitivity : 0f;
+        yaw += touchLookDelta.x * touchLookSensitivity;
+        pitch += touchLookDelta.y * touchLookSensitivity;
 
         if (isGamepadOrbiting)
         {

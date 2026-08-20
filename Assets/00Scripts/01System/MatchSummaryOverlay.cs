@@ -69,6 +69,9 @@ public sealed class MatchSummaryOverlay : MonoBehaviour
     [SerializeField] private TMP_Text cubesDestroyedRankingText;
     [SerializeField] private TMP_Text monstersDestroyedRankingText;
 
+    [Header("Ranking Layout")]
+    [SerializeField, Min(0f)] private float rankingTextSpacing = 24f;
+
     private bool isShowing;
 
     public static void Show(MatchSummaryData summary)
@@ -137,6 +140,7 @@ public sealed class MatchSummaryOverlay : MonoBehaviour
             BuildRankingText("Monsters Defeated", summary.Players, RankingMetric.MonstersDestroyed));
 
         summaryPanel.SetActive(true);
+        LayoutRankingTextBlocks();
         summaryPanel.transform.SetAsLastSibling();
         isShowing = true;
         Time.timeScale = 0f;
@@ -189,6 +193,62 @@ public sealed class MatchSummaryOverlay : MonoBehaviour
         if (text != null)
         {
             text.text = value;
+        }
+    }
+
+    private void LayoutRankingTextBlocks()
+    {
+        TMP_Text[] rankingTexts =
+        {
+            crystalsFoundRankingText,
+            cubesDestroyedRankingText,
+            monstersDestroyedRankingText
+        };
+
+        if (rankingTexts[0] == null ||
+            rankingTexts[0].rectTransform.parent is not RectTransform parentTransform)
+        {
+            return;
+        }
+
+        foreach (TMP_Text rankingText in rankingTexts)
+        {
+            if (rankingText == null || rankingText.rectTransform.parent != parentTransform)
+            {
+                return;
+            }
+        }
+
+        Canvas.ForceUpdateCanvases();
+        VerticalLayoutGroup layoutGroup = parentTransform.GetComponent<VerticalLayoutGroup>();
+
+        foreach (TMP_Text rankingText in rankingTexts)
+        {
+            RectTransform textTransform = rankingText.rectTransform;
+            rankingText.ForceMeshUpdate(true, true);
+
+            float preferredHeight = rankingText.GetPreferredValues(
+                rankingText.text,
+                Mathf.Max(1f, textTransform.rect.width),
+                0f).y;
+
+            LayoutElement layoutElement = rankingText.GetComponent<LayoutElement>();
+
+            if (layoutElement != null)
+            {
+                layoutElement.preferredHeight = preferredHeight;
+                continue;
+            }
+
+            textTransform.SetSizeWithCurrentAnchors(
+                RectTransform.Axis.Vertical,
+                Mathf.Max(textTransform.rect.height, preferredHeight));
+        }
+
+        if (layoutGroup != null)
+        {
+            layoutGroup.spacing = Mathf.Max(layoutGroup.spacing, rankingTextSpacing);
+            LayoutRebuilder.ForceRebuildLayoutImmediate(parentTransform);
         }
     }
 

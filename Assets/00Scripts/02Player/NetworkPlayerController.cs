@@ -61,6 +61,9 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
     [SerializeField, Range(0.01f, 0.95f)] private float gamepadStickDeadzone = 0.15f;
     [SerializeField, Min(1f)] private float gamepadLookSpeed = 180f;
 
+    [Header("Mobile Controls")]
+    [SerializeField, Min(0.01f)] private float mobileLookDegreesPerPixel = 0.15f;
+
     [Header("Gamepad Lock-On")]
     [SerializeField, Min(1f)] private float lockOnMaximumDistance = 30f;
     [SerializeField, Min(1f)] private float lockOnTurnSpeed = 540f;
@@ -74,6 +77,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
     public float DeathAnimationDuration => deathAnimationDuration;
     public bool IsUsingGamepad => isUsingGamepad;
     public bool HasLockedTarget => IsControllerLockOnActive;
+    public MobileGameplayControls MobileControls => mobileControls;
 
     private CharacterController characterController;
     private PlayerStats playerStats;
@@ -100,6 +104,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
     private EnemyLockOnIndicator lockOnIndicator;
     private Transform nameTagTransform;
     private TextMeshPro nameTagText;
+    private MobileGameplayControls mobileControls;
 
     private void Awake()
     {
@@ -110,6 +115,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         deathAnimationDuration = Mathf.Max(0.01f, deathAnimationDuration);
         gamepadStickDeadzone = Mathf.Clamp(gamepadStickDeadzone, 0.01f, 0.95f);
         gamepadLookSpeed = Mathf.Max(1f, gamepadLookSpeed);
+        mobileLookDegreesPerPixel = Mathf.Max(0.01f, mobileLookDegreesPerPixel);
         lockOnMaximumDistance = Mathf.Max(1f, lockOnMaximumDistance);
         lockOnTurnSpeed = Mathf.Max(1f, lockOnTurnSpeed);
         lockOnTargetHeight = Mathf.Max(0f, lockOnTargetHeight);
@@ -169,6 +175,24 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
 
         CreateNameTag();
 
+        if (photonView.IsMine && MobileGameplayControls.ShouldShowForCurrentDevice())
+        {
+            mobileControls = GetComponent<MobileGameplayControls>();
+
+            if (mobileControls == null)
+            {
+                mobileControls = gameObject.AddComponent<MobileGameplayControls>();
+            }
+        }
+
+        if (photonView.IsMine)
+        {
+            if (GetComponent<MagicOrbGuideLine>() == null)
+            {
+                gameObject.AddComponent<MagicOrbGuideLine>();
+            }
+        }
+
         if (!photonView.IsMine)
         {
             DisableLocalComponents();
@@ -192,8 +216,11 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
 
         characterController.detectCollisions = true;
 
-        Cursor.lockState = CursorLockMode.Locked;
-        Cursor.visible = false;
+        if (mobileControls == null || !mobileControls.IsActive)
+        {
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
+        }
     }
 
     private void Update()
@@ -241,7 +268,8 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         if (playerStats != null &&
             (Input.GetKeyDown(KeyCode.Alpha1) ||
              Input.GetKeyDown(KeyCode.Keypad1) ||
-             Gamepad.current?.buttonNorth.wasPressedThisFrame == true))
+             Gamepad.current?.buttonNorth.wasPressedThisFrame == true ||
+             mobileControls?.UseWaterPressedThisFrame == true))
         {
             playerStats.RequestUseWater();
         }
@@ -278,8 +306,10 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
 
     private void RotatePlayer()
     {
-        float mouseX = Input.GetAxis("Mouse X");
-        float mouseY = Input.GetAxis("Mouse Y");
+        bool isUsingMobileControls = mobileControls != null && mobileControls.IsActive;
+        float mouseX = isUsingMobileControls ? 0f : Input.GetAxis("Mouse X");
+        float mouseY = isUsingMobileControls ? 0f : Input.GetAxis("Mouse Y");
+        Vector2 mobileLookInput = isUsingMobileControls ? mobileControls.LookDelta : Vector2.zero;
 
         if (Mathf.Abs(mouseX) > Mathf.Epsilon || Mathf.Abs(mouseY) > Mathf.Epsilon)
         {
@@ -301,7 +331,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
 
         float rotationAmount =
             ((mouseX * mouseSensitivity) + (gamepadLookInput.x * gamepadLookSpeed)) *
-            Time.deltaTime;
+            Time.deltaTime + (mobileLookInput.x * mobileLookDegreesPerPixel);
 
         transform.Rotate(UnityEngine.Vector3.up, rotationAmount);
 
@@ -312,7 +342,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
 
         float pitchAmount =
             ((mouseY * mouseSensitivity) + (gamepadLookInput.y * gamepadLookSpeed)) *
-            Time.deltaTime;
+            Time.deltaTime + (mobileLookInput.y * mobileLookDegreesPerPixel);
 
         cameraPitch = Mathf.Clamp(cameraPitch - pitchAmount, -maxLookAngle, maxLookAngle);
         localPlayerCamera.transform.localRotation = UnityEngine.Quaternion.Euler(cameraPitch, 0f, 0f);
@@ -320,12 +350,19 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
 
     private void MovePlayer()
     {
+        Vector2 mobileMovementInput = mobileControls != null && mobileControls.IsActive
+            ? mobileControls.Movement
+            : Vector2.zero;
         Vector2 gamepadMovementInput = GetGamepadStickInput(
             Gamepad.current?.leftStick.ReadValue() ?? Vector2.zero);
-        float horizontalInput = gamepadMovementInput.sqrMagnitude > Mathf.Epsilon
+        float horizontalInput = mobileMovementInput.sqrMagnitude > Mathf.Epsilon
+            ? mobileMovementInput.x
+            : gamepadMovementInput.sqrMagnitude > Mathf.Epsilon
             ? gamepadMovementInput.x
             : Input.GetAxisRaw("Horizontal");
-        float verticalInput = gamepadMovementInput.sqrMagnitude > Mathf.Epsilon
+        float verticalInput = mobileMovementInput.sqrMagnitude > Mathf.Epsilon
+            ? mobileMovementInput.y
+            : gamepadMovementInput.sqrMagnitude > Mathf.Epsilon
             ? gamepadMovementInput.y
             : Input.GetAxisRaw("Vertical");
 
@@ -343,7 +380,8 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         }
 
         if ((Input.GetKeyDown(KeyCode.Space) ||
-             Gamepad.current?.buttonSouth.wasPressedThisFrame == true) &&
+               Gamepad.current?.buttonSouth.wasPressedThisFrame == true ||
+               mobileControls?.JumpPressedThisFrame == true) &&
             jumpsUsed < maximumJumpCount)
         {
             verticalVelocity = Mathf.Sqrt(jumpHeight * -2f * gravity);
@@ -712,7 +750,7 @@ public sealed class NetworkPlayerController : MonoBehaviourPun
         Keyboard keyboard = Keyboard.current;
         Mouse mouse = Mouse.current;
         bool usedKeyboard = keyboard != null && keyboard.anyKey.wasPressedThisFrame;
-        bool usedMouse = mouse != null &&
+        bool usedMouse = (mobileControls == null || !mobileControls.IsActive) && mouse != null &&
             (mouse.leftButton.wasPressedThisFrame ||
              mouse.rightButton.wasPressedThisFrame ||
              mouse.middleButton.wasPressedThisFrame ||

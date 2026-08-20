@@ -104,11 +104,15 @@ public sealed class VoxelInteractor : MonoBehaviourPun
         SetTarget(hitVoxel, voxelPosition, highlightPosition, world);
 
         Gamepad gamepad = Gamepad.current;
+        MobileGameplayControls mobileControls = playerController.MobileControls;
+        bool isUsingMobileControls = mobileControls != null && mobileControls.IsActive;
         bool isPointerOverUi = IsPointerOverUi();
-        bool usedMouseDig = Input.GetMouseButtonDown(0);
-        bool usedMouseFire = Input.GetMouseButtonDown(1);
+        bool usedMouseDig = !isUsingMobileControls && Input.GetMouseButtonDown(0);
+        bool usedMouseFire = !isUsingMobileControls && Input.GetMouseButtonDown(1);
         bool usedLeftTrigger = gamepad?.leftTrigger.wasPressedThisFrame == true;
         bool usedRightTrigger = gamepad?.rightTrigger.wasPressedThisFrame == true;
+        bool usedMobileDig = mobileControls?.DigPressedThisFrame == true;
+        bool usedMobileFire = mobileControls?.FirePressedThisFrame == true;
 
         if (usedMouseDig || usedMouseFire)
         {
@@ -120,8 +124,8 @@ public sealed class VoxelInteractor : MonoBehaviourPun
             playerController.NotifyGamepadInput();
         }
 
-        if ((usedMouseFire || usedRightTrigger) &&
-            !isPointerOverUi)
+        if ((usedMouseFire || usedMobileFire || usedRightTrigger) &&
+            (usedMobileFire || !isPointerOverUi))
         {
             Transform launchPoint = playerController.EarthDebrisLaunchPoint;
             Vector3 earthDebrisOrigin = launchPoint != null ? launchPoint.position : ray.origin;
@@ -139,8 +143,8 @@ public sealed class VoxelInteractor : MonoBehaviourPun
         }
 
         if (!hasTarget ||
-            (!usedMouseDig && !usedLeftTrigger) ||
-            isPointerOverUi)
+            (!usedMouseDig && !usedLeftTrigger && !usedMobileDig) ||
+            (!usedMobileDig && isPointerOverUi))
         {
             return;
         }

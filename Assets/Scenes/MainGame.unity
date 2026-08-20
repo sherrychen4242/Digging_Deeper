@@ -931,6 +931,7 @@ MonoBehaviour:
   crystalsFoundRankingText: {fileID: 736098192}
   cubesDestroyedRankingText: {fileID: 62979039}
   monstersDestroyedRankingText: {fileID: 397111849}
+  rankingTextSpacing: 24
 --- !u!1 &331569445
 GameObject:
   m_ObjectHideFlags: 0
@@ -1966,6 +1967,7 @@ MonoBehaviour:
   maximumEnergySpawnInterval: 10
   energyFallHeight: 12
   energyFallSpeed: 8
+  energyLandingHeightAboveGround: 0.55
   earthDebrisPerDestroyedVoxel: 10
   earthDebrisCostPerShot: 5
   earthDebrisDamage: 20
@@ -6169,6 +6171,7 @@ MonoBehaviour:
   pauseGameplayWhenOpen: 1
   allowKeyboardToggle: 1
   toggleKey: 27
+  allowGamepadToggle: 1
 --- !u!1 &1074953647
 GameObject:
   m_ObjectHideFlags: 0
